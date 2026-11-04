@@ -3,7 +3,7 @@ import { X, Save, Plus, Trash2, CheckCircle2, BookOpen, Sparkles, Award, Bookmar
 import { StudentReportData, TahfizSurahRecord, IqroJilid, IqroMaterialAspect, IqroStatus, TahsinGrade, IqroJilidRecord, AlQuranExamRecord } from '../types';
 import { QURAN_SURAHS, getPredicate, getPredicateColor } from '../data/quranData';
 import { IQRO_AMM_JILID_DATA, getDefaultAspectsForJilid, calculateIqroAverage, generateDefaultJilidHistory } from '../data/iqroData';
-import { generateAlQuranExamAutoEvaluation, getLetterScore } from '../data/alazharReportFormat';
+import { generateAlQuranExamAutoEvaluation, getLetterScore, getAlQuranCapaianSuratAyat } from '../data/alazharReportFormat';
 import { QuranSimakanModal } from './QuranSimakanModal';
 import { formatToIndonesianDate } from './IndonesianDatePicker';
 
@@ -75,7 +75,10 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
     const m = existing?.makhrajScore ?? (reportData.tahsin.makharijulHuruf || 93);
     const k = existing?.kelancaranScore ?? (reportData.tahsin.fashahahTartil || 95);
     const avg = Math.round((t + m + k) / 3);
-    const surah = existing?.surahUjian || "Juz 30 (Al-A'la s.d. An-Nas)";
+    const defaultCapaian = getAlQuranCapaianSuratAyat(reportData.student, reportData.tahsin, reportData.tahfizRecords);
+    const surah = existing?.surahUjian && !existing.surahUjian.includes("Al-A'la s.d. An-Nas") && (existing.surahUjian.includes(':') || existing.surahUjian.includes('QS.'))
+      ? existing.surahUjian
+      : defaultCapaian;
     const custom = existing?.customNotes || '';
     const autoNotes = existing?.autoEvaluation || generateAlQuranExamAutoEvaluation({
       tajwidScore: t,
@@ -997,15 +1000,27 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                 {/* Status & Surah yang Diujikan */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-700 text-xs mb-1">
-                      Materi / Surah yang Diujikan:
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block font-semibold text-slate-700 text-xs">
+                        Capaian Surat & Ayat (Tercetak di Rapot):
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const autoCapaian = getAlQuranCapaianSuratAyat(reportData.student, reportData.tahsin, reportData.tahfizRecords);
+                          setAlQuranExamDraft((prev) => ({ ...prev, surahUjian: autoCapaian }));
+                        }}
+                        className="text-[10px] text-emerald-700 hover:text-emerald-900 underline font-semibold cursor-pointer"
+                      >
+                        Otomatiskan Capaian Anak
+                      </button>
+                    </div>
                     <input
                       type="text"
                       value={alQuranExamDraft.surahUjian}
                       onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, surahUjian: e.target.value }))}
-                      placeholder="e.g. Juz 30 (Al-A'la s.d. An-Nas) atau QS. Al-Baqarah: 1-20"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs"
+                      placeholder="e.g. QS. An-Naba': 1 - 40"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs font-semibold"
                     />
                   </div>
 

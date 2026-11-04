@@ -423,8 +423,8 @@ export function createDefaultTahsinGrade(
       letterGrade: alqAvg >= 91 ? 'A' : alqAvg >= 81 ? 'B' : alqAvg >= 71 ? 'C' : 'D',
       predicate: alqPred,
       status: 'Lulus',
-      autoEvaluation: `Alhamdulillah, Ananda meraih predikat ${alqPred} pada evaluasi tilawah Al-Qur'an. Makhorijul huruf sangat fasih dan presisi, hukum tajwid (mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan konsisten, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.`,
-      surahUjian: "Juz 30 (Al-A'la s.d. An-Nas)",
+      autoEvaluation: `Alhamdulillah, Ananda meraih predikat ${alqPred} pada evaluasi tilawah Al-Qur'an (QS. An-Naba': 1 - 40). Makhorijul huruf sangat fasih dan presisi, hukum tajwid (mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan konsisten, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.`,
+      surahUjian: "QS. An-Naba': 1 - 40",
       date: new Date().toISOString().split('T')[0],
     },
     // Backward compatibility mappings

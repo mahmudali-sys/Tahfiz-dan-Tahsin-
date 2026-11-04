@@ -2,6 +2,7 @@ import { SchoolSettings, Student, Teacher, StudentReportData } from '../types';
 import { createDefaultTahsinGrade } from './iqroData';
 import { STUDENTS_7B, create7BReports } from './class7BData';
 import { ALL_168_STUDENTS, STUDENTS_9C_20 } from './smpia9Students168';
+import { getAlQuranCapaianSuratAyat } from './alazharReportFormat';
 
 export { ALL_168_STUDENTS, STUDENTS_9C_20 };
 
@@ -85,8 +86,8 @@ export const INITIAL_REPORTS: Record<string, StudentReportData> = {
         letterGrade: 'A',
         predicate: 'Mumtaz',
         status: 'Lulus',
-        autoEvaluation: "Alhamdulillah, Ananda Emiral Athallah meraih predikat Mumtaz pada evaluasi tilawah Al-Qur'an (Juz 30). Makhorijul huruf sangat fasih, presisi, dan konsisten pada setiap sifat huruf, hukum tajwid (hukum nun/mim sukun, mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan mutqin, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.",
-        surahUjian: "Juz 30 (Al-A'la s.d. An-Nas)",
+        autoEvaluation: "Alhamdulillah, Ananda Emiral Athallah meraih predikat Mumtaz pada evaluasi tilawah Al-Qur'an (QS. An-Naba': 1 - 40). Makhorijul huruf sangat fasih, presisi, dan konsisten pada setiap sifat huruf, hukum tajwid (hukum nun/mim sukun, mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan mutqin, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.",
+        surahUjian: "QS. An-Naba': 1 - 40",
         date: "2025-12-22",
       },
       makharijulHuruf: 94,
@@ -485,6 +486,12 @@ ALL_168_STUDENTS.forEach((student) => {
     const totalAyat = tahfizRecords.reduce((acc, r) => acc + (r.ayatTo - r.ayatFrom + 1), 0);
     const targetCount = student.targetSurahCount || (is9 ? 59 : is8 ? 48 : 37);
     const completionPercentage = Math.min(100, Math.round((tahfizRecords.length / targetCount) * 100));
+
+    const studentCapaian = getAlQuranCapaianSuratAyat(student, tahsin, tahfizRecords);
+    if (tahsin.alQuranExam) {
+      tahsin.alQuranExam.surahUjian = studentCapaian;
+      tahsin.alQuranExam.autoEvaluation = `Alhamdulillah, Ananda ${student.name} meraih predikat ${tahsin.alQuranExam.predicate || 'Mumtaz'} pada evaluasi tilawah Al-Qur'an (${studentCapaian}). Makhorijul huruf sangat fasih dan presisi, hukum tajwid diterapkan secara tepat, serta tilawah terbaca lancar dan tartil.`;
+    }
 
     INITIAL_REPORTS[student.id] = {
       student,

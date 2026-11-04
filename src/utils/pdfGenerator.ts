@@ -12,6 +12,7 @@ import {
   getAutomatedTahsinJilidNote,
   getExamResultRows,
   generateAlQuranExamAutoEvaluation,
+  getAlQuranCapaianSuratAyat,
 } from '../data/alazharReportFormat';
 
 export function drawAlAzharLogo(doc: jsPDF, x: number, y: number, radius: number) {
@@ -241,16 +242,15 @@ export function generateRapotPDF(
       const tScore = alq?.tajwidScore ?? 94;
       const mScore = alq?.makhrajScore ?? 93;
       const kScore = alq?.kelancaranScore ?? 95;
-      const alqAvg = Math.round((tScore + mScore + kScore) / 3);
-      const alqPred = alq?.predicate || (alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul');
-      groupKeterangan = alqPred.toUpperCase();
+      const capaianSuratAyat = getAlQuranCapaianSuratAyat(student, tahsin, reportData.tahfizRecords);
+      groupKeterangan = capaianSuratAyat;
       jilidAutoNote = alq?.autoEvaluation || generateAlQuranExamAutoEvaluation({
         tajwidScore: tScore,
         makhrajScore: mScore,
         kelancaranScore: kScore,
         studentName: student.name,
         customNotes: alq?.customNotes,
-        surahUjian: alq?.surahUjian,
+        surahUjian: capaianSuratAyat,
       });
     } else {
       // Hitung rata-rata nilai jilid ini untuk catatan otomatis
@@ -353,7 +353,7 @@ export function generateRapotPDF(
         rowCells.push({
           content: groupKeterangan,
           rowSpan: jilidRowsCount,
-          styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 4.8 },
+          styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: isAlQuran ? 4.4 : 4.8 },
         });
         // Hasil Evaluasi Tahsin per Jilid Iqro' & Al-Qur'an (Rowspan per jilid)
         rowCells.push({

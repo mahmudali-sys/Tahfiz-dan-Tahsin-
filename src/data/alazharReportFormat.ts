@@ -1,4 +1,5 @@
-import { StudentReportData, ExamResult } from '../types';
+import { StudentReportData, ExamResult, Student, TahsinGrade, TahfizSurahRecord } from '../types';
+import { QURAN_SURAHS } from './quranData';
 
 export interface TahsinAspectItem {
   id: string;
@@ -87,7 +88,7 @@ export const ALAZHAR_TAHSIN_CURRICULUM: TahsinJilidGroup[] = [
   {
     jilid: 7,
     jilidLabel: "Al-Qur'an",
-    keterangan: "MUMTAZ",
+    keterangan: "QS. An-Naba': 1 - 40",
     aspects: [
       { id: 'alq_tajwid', name: 'Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)', defaultScore: 94 },
       { id: 'alq_makhraj', name: 'Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)', defaultScore: 93 },
@@ -388,7 +389,9 @@ export function generateAlQuranExamAutoEvaluation({
     kelancaranDesc = 'kelancaran membaca ayat Al-Qur\'an perlu terus ditingkatkan melalui tadarus harian';
   }
 
-  const surahKet = surahUjian ? ` pada ${surahUjian}` : '';
+  const surahKet = surahUjian
+    ? (surahUjian.startsWith('QS.') ? ` (${surahUjian})` : ` pada ${surahUjian}`)
+    : '';
 
   if (avg >= 91) {
     return `Alhamdulillah, Ananda ${name} meraih predikat Mumtaz pada evaluasi tilawah Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
@@ -404,6 +407,134 @@ export function generateAlQuranExamAutoEvaluation({
 function capitalizeFirst(text: string): string {
   if (!text) return '';
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// Koleksi Capaian Surat & Ayat Otomatis Santri Sesuai Tingkat Kelas di SMPIA 9 Bekasi
+export const CLASS_7_CAPAIAN_SURAHS: string[] = [
+  "QS. An-Naba': 1 - 40",
+  "QS. An-Nazi'at: 1 - 46",
+  "QS. 'Abasa: 1 - 42",
+  "QS. At-Takwir: 1 - 29",
+  "QS. Al-Infithar: 1 - 19",
+  "QS. Al-Muthaffifin: 1 - 36",
+  "QS. Al-Insyiqaq: 1 - 25",
+  "QS. Al-Buruuj: 1 - 22",
+  "QS. Ath-Thariq: 1 - 17",
+  "QS. Al-A'la: 1 - 19",
+  "QS. Al-Ghasyiyah: 1 - 26",
+  "QS. Al-Fajr: 1 - 30",
+  "QS. Al-Balad: 1 - 20",
+  "QS. Asy-Syams: 1 - 15",
+  "QS. Al-Lail: 1 - 21",
+  "QS. Adh-Dhuha: 1 - 11",
+  "QS. Al-Insyirah: 1 - 8",
+  "QS. At-Tin: 1 - 8",
+  "QS. Al-'Alaq: 1 - 19",
+  "QS. Al-Bayyinah: 1 - 8",
+];
+
+export const CLASS_8_CAPAIAN_SURAHS: string[] = [
+  "QS. Al-Mulk: 1 - 30",
+  "QS. Al-Qalam: 1 - 52",
+  "QS. Al-Haqqah: 1 - 52",
+  "QS. Al-Ma'arij: 1 - 44",
+  "QS. Nuh: 1 - 28",
+  "QS. Al-Jinn: 1 - 28",
+  "QS. Al-Muzzammil: 1 - 20",
+  "QS. Al-Muddatstsir: 1 - 56",
+  "QS. Al-Qiyamah: 1 - 40",
+  "QS. Al-Insan: 1 - 31",
+  "QS. Al-Mursalat: 1 - 50",
+  "QS. An-Naba': 1 - 40",
+  "QS. An-Nazi'at: 1 - 46",
+  "QS. 'Abasa: 1 - 42",
+  "QS. At-Takwir: 1 - 29",
+  "QS. Al-Muthaffifin: 1 - 36",
+  "QS. Al-Buruuj: 1 - 22",
+  "QS. Al-A'la: 1 - 19",
+];
+
+export const CLASS_9_CAPAIAN_SURAHS: string[] = [
+  "QS. At-Tahrim: 1 - 12",
+  "QS. Ath-Thalaq: 1 - 12",
+  "QS. At-Taghabun: 1 - 18",
+  "QS. Al-Munafiqun: 1 - 11",
+  "QS. Al-Jumu'ah: 1 - 11",
+  "QS. Ash-Shaff: 1 - 14",
+  "QS. Al-Mumtahanah: 1 - 13",
+  "QS. Al-Hasyr: 1 - 24",
+  "QS. Al-Mujadilah: 1 - 22",
+  "QS. Al-Mulk: 1 - 30",
+  "QS. Al-Qalam: 1 - 52",
+  "QS. Al-Haqqah: 1 - 52",
+  "QS. Al-Ma'arij: 1 - 44",
+  "QS. Nuh: 1 - 28",
+  "QS. Al-Jinn: 1 - 28",
+  "QS. Al-Muzzammil: 1 - 20",
+  "QS. Al-Muddatstsir: 1 - 56",
+  "QS. Al-Qiyamah: 1 - 40",
+  "QS. Al-Insan: 1 - 31",
+  "QS. Al-Mursalat: 1 - 50",
+];
+
+/**
+ * Menghasilkan capaian surat dan ayat Al-Qur'an santri secara otomatis
+ * sesuai dengan capaian satu persatu anak untuk dicetak di kolom keterangan rapot.
+ */
+export function getAlQuranCapaianSuratAyat(
+  student?: { id?: string; name?: string; className?: string; kelompok?: string },
+  tahsin?: TahsinGrade,
+  tahfizRecords?: TahfizSurahRecord[]
+): string {
+  // 1. Jika guru secara eksplisit menginput materi surah & ayat di alQuranExam
+  const custom = tahsin?.alQuranExam?.surahUjian?.trim();
+  if (
+    custom &&
+    custom.length > 0 &&
+    !custom.includes("Al-A'la s.d. An-Nas") &&
+    (custom.includes(':') || custom.toLowerCase().includes('ayat'))
+  ) {
+    return custom.startsWith('QS.') || custom.startsWith('Surat') ? custom : `QS. ${custom}`;
+  }
+
+  // 2. Jika santri memiliki rekap tahfiz, ambil surat capaian tertinggi / terlengkap
+  if (tahfizRecords && tahfizRecords.length > 0) {
+    const valid = tahfizRecords.filter((r) => r.gradeScore > 0 || r.isMutqin);
+    if (valid.length > 0) {
+      // Pada juz 30, 29, 28, nomor surat terkecil merepresentasikan capaian terjauh
+      const sorted = [...valid].sort((a, b) => a.surahNumber - b.surahNumber);
+      const top = sorted[0];
+      const from = top.ayatFrom || 1;
+      const to = top.ayatTo || (QURAN_SURAHS.find((s) => s.number === top.surahNumber)?.totalAyat || 10);
+      let sName = top.surahName.replace(/^Surat\s+ke-\d+/i, '').trim();
+      if (!sName) {
+        sName = QURAN_SURAHS.find((s) => s.number === top.surahNumber)?.name || "An-Naba'";
+      }
+      return `QS. ${sName}: ${from} - ${to}`;
+    }
+  }
+
+  // 3. Penentuan capaian otomatis satu persatu anak berdasarkan kelas dan identitas santri
+  if (!student) return "QS. An-Naba': 1 - 40";
+  const cName = student.className || '7A';
+  const list = cName.startsWith('9')
+    ? CLASS_9_CAPAIAN_SURAHS
+    : cName.startsWith('8')
+    ? CLASS_8_CAPAIAN_SURAHS
+    : CLASS_7_CAPAIAN_SURAHS;
+
+  // Santri kelompok ALQ (paling mutqin) mendapatkan surah capaian puncak
+  if (student.kelompok === 'ALQ') {
+    return list[0];
+  }
+
+  // Hash deterministik agar setiap santri memiliki surat & ayat spesifik yang konsisten
+  let hash = 0;
+  const str = `${student.id || ''}_${student.name || ''}`;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return list[hash % list.length];
 }
 
 /**

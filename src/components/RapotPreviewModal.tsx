@@ -12,6 +12,7 @@ import {
   getAutomatedTahsinJilidNote,
   getExamResultRows,
   generateAlQuranExamAutoEvaluation,
+  getAlQuranCapaianSuratAyat,
 } from '../data/alazharReportFormat';
 import { IQRO_AMM_JILID_DATA } from '../data/iqroData';
 import { generateRapotPDF, isClassWithoutIqro } from '../utils/pdfGenerator';
@@ -65,7 +66,10 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
     const tajwid = existing?.tajwidScore ?? (reportData.tahsin.ahkamutTajwid || 94);
     const makhraj = existing?.makhrajScore ?? (reportData.tahsin.makharijulHuruf || 93);
     const kelancaran = existing?.kelancaranScore ?? (reportData.tahsin.fashahahTartil || 95);
-    const surah = existing?.surahUjian || "Juz 30 (Al-A'la s.d. An-Nas)";
+    const defaultCapaian = getAlQuranCapaianSuratAyat(reportData.student, reportData.tahsin, reportData.tahfizRecords);
+    const surah = existing?.surahUjian && !existing.surahUjian.includes("Al-A'la s.d. An-Nas") && (existing.surahUjian.includes(':') || existing.surahUjian.includes('QS.'))
+      ? existing.surahUjian
+      : defaultCapaian;
     const custom = existing?.customNotes || '';
     const autoNotes = existing?.autoEvaluation || generateAlQuranExamAutoEvaluation({
       tajwidScore: tajwid,
@@ -615,16 +619,15 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                           const tScore = alq?.tajwidScore ?? 94;
                           const mScore = alq?.makhrajScore ?? 93;
                           const kScore = alq?.kelancaranScore ?? 95;
-                          const alqAvg = Math.round((tScore + mScore + kScore) / 3);
-                          const alqPred = alq?.predicate || (alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul');
-                          groupKeterangan = alqPred.toUpperCase();
+                          const capaianSuratAyat = getAlQuranCapaianSuratAyat(student, tahsin, tahfizRecords);
+                          groupKeterangan = capaianSuratAyat;
                           jilidAutoNote = alq?.autoEvaluation || generateAlQuranExamAutoEvaluation({
                             tajwidScore: tScore,
                             makhrajScore: mScore,
                             kelancaranScore: kScore,
                             studentName: student.name,
                             customNotes: alq?.customNotes,
-                            surahUjian: alq?.surahUjian,
+                            surahUjian: capaianSuratAyat,
                           });
                         } else {
                           // Hitung nilai rata-rata guru pada jilid ini untuk menghasilkan catatan otomatis
@@ -1299,15 +1302,27 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                 {/* PARAMETER TAMBAHAN: SURAH & STATUS */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Surah / Materi yang Diujikan:
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Capaian Surat & Ayat (Tercetak di Rapot):
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const autoCapaian = getAlQuranCapaianSuratAyat(student, tahsin, tahfizRecords);
+                          setAlQuranDraft((prev) => ({ ...prev, surahUjian: autoCapaian }));
+                        }}
+                        className="text-[10px] text-emerald-700 hover:text-emerald-900 underline font-semibold cursor-pointer"
+                      >
+                        Otomatiskan Capaian Anak
+                      </button>
+                    </div>
                     <input
                       type="text"
                       value={alQuranDraft.surahUjian}
                       onChange={(e) => setAlQuranDraft((prev) => ({ ...prev, surahUjian: e.target.value }))}
-                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs text-slate-800"
-                      placeholder="e.g. Juz 30 (Al-A'la s.d. An-Nas) atau QS. Al-Baqarah: 1-20"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs text-slate-800 font-semibold"
+                      placeholder="e.g. QS. An-Naba': 1 - 40"
                     />
                   </div>
 

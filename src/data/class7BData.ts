@@ -1,5 +1,5 @@
 import { Student, StudentReportData, IqroMaterialAspect, TahsinPredicate } from '../types';
-import { getPredicate } from './quranData';
+import { getPredicate, QURAN_SURAHS } from './quranData';
 
 export const STUDENTS_7B: Student[] = [
   {
@@ -309,13 +309,16 @@ export function create7BReports(): Record<string, StudentReportData> {
     const tahfizRecords = [];
     for (let sNum = 114; sNum > 114 - passedSurahCount; sNum--) {
       const score = 85 + (sNum % 11);
+      const qMeta = QURAN_SURAHS.find((s) => s.number === sNum);
+      const sName = qMeta ? qMeta.name : `Surat ke-${sNum}`;
+      const toAyat = qMeta ? qMeta.totalAyat : 10;
       tahfizRecords.push({
         id: `rec-7b-${student.id}-${sNum}`,
         surahNumber: sNum,
-        surahName: `Surat ke-${sNum}`,
+        surahName: sName,
         juzNumber: 30,
         ayatFrom: 1,
-        ayatTo: 10,
+        ayatTo: toAyat,
         gradeScore: score,
         predicate: getPredicate(score),
         isMutqin: true,
@@ -323,6 +326,12 @@ export function create7BReports(): Record<string, StudentReportData> {
         examinerTeacherName: 'Ust. Muhammad Ridwan, S.Pd.I, Al-Hafiz',
       });
     }
+
+    const topSurahNum = 114 - passedSurahCount + 1;
+    const topMeta = QURAN_SURAHS.find((s) => s.number === topSurahNum);
+    const topSurahName = topMeta ? topMeta.name : 'An-Naba\'';
+    const topTotalAyat = topMeta ? topMeta.totalAyat : 40;
+    const capaianStr = `QS. ${topSurahName}: 1 - ${topTotalAyat}`;
 
     reports[student.id] = {
       student,
@@ -336,6 +345,18 @@ export function create7BReports(): Record<string, StudentReportData> {
         notes: `Santri menunjukkan ketekunan dalam tajwid dan fashahah makharijul huruf pada tingkat Iqro' ${jilidLevel}.`,
         lastUpdated: '2025-12-22',
         aspects,
+        alQuranExam: {
+          tajwidScore: Math.min(97, avg + 2),
+          makhrajScore: avg,
+          kelancaranScore: Math.min(98, avg + 3),
+          averageScore: avg + 1,
+          letterGrade: avg + 1 >= 91 ? 'A' : avg + 1 >= 81 ? 'B' : 'C',
+          predicate: getPredicate(avg + 1),
+          status: isAlq ? 'Lulus' : 'Sedang Ditempuh',
+          surahUjian: capaianStr,
+          autoEvaluation: `Alhamdulillah, Ananda ${student.name} meraih predikat ${getPredicate(avg + 1)} pada evaluasi tilawah Al-Qur'an (${capaianStr}). Makhorijul huruf fasih dan presisi, hukum tajwid diterapkan dengan tepat, serta tilawah terbaca lancar dan tertib.`,
+          date: '2025-12-22',
+        },
         makharijulHuruf: avg + 1,
         ahkamutTajwid: avg,
         ahkamulWaqf: avg - 1,
