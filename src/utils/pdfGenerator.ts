@@ -241,7 +241,9 @@ export function generateRapotPDF(
       const tScore = alq?.tajwidScore ?? 94;
       const mScore = alq?.makhrajScore ?? 93;
       const kScore = alq?.kelancaranScore ?? 95;
-      groupKeterangan = alq?.status === 'Perlu Pembinaan' ? 'PERLU PEMBINAAN' : jilidGroup.keterangan;
+      const alqAvg = Math.round((tScore + mScore + kScore) / 3);
+      const alqPred = alq?.predicate || (alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul');
+      groupKeterangan = alqPred.toUpperCase();
       jilidAutoNote = alq?.autoEvaluation || generateAlQuranExamAutoEvaluation({
         tajwidScore: tScore,
         makhrajScore: mScore,

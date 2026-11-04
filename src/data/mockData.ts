@@ -85,7 +85,7 @@ export const INITIAL_REPORTS: Record<string, StudentReportData> = {
         letterGrade: 'A',
         predicate: 'Mumtaz',
         status: 'Lulus',
-        autoEvaluation: "Alhamdulillah, Ananda Emiral Athallah dinyatakan Lulus Ujian Al-Qur'an pada Juz 30 dengan predikat Mumtaz. Makhorijul huruf sangat fasih, presisi, dan konsisten pada setiap sifat huruf, hukum tajwid (hukum nun/mim sukun, mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan mutqin, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.",
+        autoEvaluation: "Alhamdulillah, Ananda Emiral Athallah meraih predikat Mumtaz pada evaluasi tilawah Al-Qur'an (Juz 30). Makhorijul huruf sangat fasih, presisi, dan konsisten pada setiap sifat huruf, hukum tajwid (hukum nun/mim sukun, mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan mutqin, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.",
         surahUjian: "Juz 30 (Al-A'la s.d. An-Nas)",
         date: "2025-12-22",
       },

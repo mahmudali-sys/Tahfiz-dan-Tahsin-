@@ -254,11 +254,12 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
       customNotes: alQuranExamDraft.customNotes,
       surahUjian: alQuranExamDraft.surahUjian,
     });
+    const alqPred = alQuranExamDraft.predicate || (alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul');
     const finalAlQuranExam: AlQuranExamRecord = {
       ...alQuranExamDraft,
       averageScore: alqAvg,
       letterGrade: getLetterScore(alqAvg),
-      predicate: alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul',
+      predicate: alqPred,
       autoEvaluation: alqAuto,
     };
 
@@ -1010,16 +1011,21 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
 
                   <div>
                     <label className="block font-semibold text-slate-700 text-xs mb-1">
-                      Status Kelulusan Ujian Al-Qur'an:
+                      Predikat Nilai Ujian Al-Qur'an:
                     </label>
                     <select
-                      value={alQuranExamDraft.status}
-                      onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, status: e.target.value as any }))}
+                      value={alQuranExamDraft.predicate || (
+                        Math.round(((alQuranExamDraft.tajwidScore || 0) + (alQuranExamDraft.makhrajScore || 0) + (alQuranExamDraft.kelancaranScore || 0)) / 3) >= 91 ? 'Mumtaz' :
+                        Math.round(((alQuranExamDraft.tajwidScore || 0) + (alQuranExamDraft.makhrajScore || 0) + (alQuranExamDraft.kelancaranScore || 0)) / 3) >= 81 ? 'Jayyid Jiddan' :
+                        Math.round(((alQuranExamDraft.tajwidScore || 0) + (alQuranExamDraft.makhrajScore || 0) + (alQuranExamDraft.kelancaranScore || 0)) / 3) >= 71 ? 'Jayyid' : 'Maqbul'
+                      )}
+                      onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, predicate: e.target.value as any }))}
                       className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs font-semibold"
                     >
-                      <option value="Lulus">Lulus Ujian Al-Qur'an (Naik ke Tadarus Al-Qur'an)</option>
-                      <option value="Sedang Ditempuh">Sedang Ditempuh</option>
-                      <option value="Perlu Pembinaan">Perlu Pembinaan Intensif</option>
+                      <option value="Mumtaz">Mumtaz (Istimewa / Nilai 91-100)</option>
+                      <option value="Jayyid Jiddan">Jayyid Jiddan (Amat Baik / Nilai 81-90)</option>
+                      <option value="Jayyid">Jayyid (Baik / Nilai 71-80)</option>
+                      <option value="Maqbul">Maqbul (Cukup / Nilai 60-70)</option>
                     </select>
                   </div>
                 </div>

@@ -87,7 +87,7 @@ export const ALAZHAR_TAHSIN_CURRICULUM: TahsinJilidGroup[] = [
   {
     jilid: 7,
     jilidLabel: "Al-Qur'an",
-    keterangan: "LULUS UJIAN AL-QUR'AN",
+    keterangan: "MUMTAZ",
     aspects: [
       { id: 'alq_tajwid', name: 'Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)', defaultScore: 94 },
       { id: 'alq_makhraj', name: 'Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)', defaultScore: 93 },
@@ -391,13 +391,13 @@ export function generateAlQuranExamAutoEvaluation({
   const surahKet = surahUjian ? ` pada ${surahUjian}` : '';
 
   if (avg >= 91) {
-    return `Alhamdulillah, Ananda ${name} dinyatakan Lulus Ujian Al-Qur'an${surahKet} dengan predikat Mumtaz. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+    return `Alhamdulillah, Ananda ${name} meraih predikat Mumtaz pada evaluasi tilawah Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
   } else if (avg >= 81) {
-    return `Ananda ${name} berhasil menuntaskan Ujian Al-Qur'an${surahKet} dengan predikat Jayyid Jiddan. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+    return `Ananda ${name} meraih predikat Jayyid Jiddan pada evaluasi tilawah Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
   } else if (avg >= 71) {
-    return `Ananda ${name} telah menempuh Ujian Al-Qur'an${surahKet} dengan predikat Jayyid. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+    return `Ananda ${name} meraih predikat Jayyid pada evaluasi tilawah Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
   } else {
-    return `Ananda ${name} dalam pembinaan Ujian Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+    return `Ananda ${name} meraih predikat Maqbul pada evaluasi tilawah Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
   }
 }
 

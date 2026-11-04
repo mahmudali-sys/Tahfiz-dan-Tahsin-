@@ -150,7 +150,7 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
       kelancaranScore: alQuranDraft.kelancaranScore,
       averageScore: alqAvg,
       letterGrade: getLetterScore(alqAvg),
-      predicate: alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul',
+      predicate: (['Mumtaz', 'Jayyid Jiddan', 'Jayyid', 'Maqbul'].includes(alQuranDraft.status) ? alQuranDraft.status : (alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul')) as any,
       status: alQuranDraft.status as any,
       autoEvaluation: liveAutoNotes,
       customNotes: alQuranDraft.customNotes,
@@ -615,7 +615,9 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                           const tScore = alq?.tajwidScore ?? 94;
                           const mScore = alq?.makhrajScore ?? 93;
                           const kScore = alq?.kelancaranScore ?? 95;
-                          groupKeterangan = alq?.status === 'Perlu Pembinaan' ? 'PERLU PEMBINAAN' : group.keterangan;
+                          const alqAvg = Math.round((tScore + mScore + kScore) / 3);
+                          const alqPred = alq?.predicate || (alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul');
+                          groupKeterangan = alqPred.toUpperCase();
                           jilidAutoNote = alq?.autoEvaluation || generateAlQuranExamAutoEvaluation({
                             tajwidScore: tScore,
                             makhrajScore: mScore,
@@ -1311,16 +1313,17 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
 
                   <div>
                     <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Status Kelulusan Ujian Al-Qur'an:
+                      Predikat Nilai Ujian Al-Qur'an:
                     </label>
                     <select
                       value={alQuranDraft.status}
                       onChange={(e) => setAlQuranDraft((prev) => ({ ...prev, status: e.target.value }))}
                       className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs text-slate-800 font-semibold"
                     >
-                      <option value="Lulus">Lulus (Khatam Iqro' & Siap Tadarus Al-Qur'an)</option>
-                      <option value="Sedang Ditempuh">Sedang Ditempuh</option>
-                      <option value="Perlu Pembinaan">Perlu Pembinaan Intensif</option>
+                      <option value="Mumtaz">Mumtaz (Sangat Baik / A)</option>
+                      <option value="Jayyid Jiddan">Jayyid Jiddan (Baik Sekali / B)</option>
+                      <option value="Jayyid">Jayyid (Baik / C)</option>
+                      <option value="Maqbul">Maqbul (Cukup / D)</option>
                     </select>
                   </div>
                 </div>
