@@ -84,6 +84,16 @@ export const ALAZHAR_TAHSIN_CURRICULUM: TahsinJilidGroup[] = [
       { id: 'j6_7', name: "Huruf Muqatha'ah", defaultScore: 91 },
     ],
   },
+  {
+    jilid: 7,
+    jilidLabel: "Al-Qur'an",
+    keterangan: "LULUS UJIAN AL-QUR'AN",
+    aspects: [
+      { id: 'alq_tajwid', name: 'Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)', defaultScore: 94 },
+      { id: 'alq_makhraj', name: 'Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)', defaultScore: 93 },
+      { id: 'alq_kelancaran', name: 'Kelancaran (Kelancaran Tilawah, Waqaf & Ibtida\')', defaultScore: 95 },
+    ],
+  },
 ];
 
 export interface TahfizSurahItem {
@@ -311,8 +321,93 @@ export function getTahsinCurriculum(startJilid: number = 1): TahsinJilidGroup[] 
   return ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jilid >= startJilid);
 }
 
+export interface AlQuranAutoEvaluationParams {
+  tajwidScore: number;
+  makhrajScore: number;
+  kelancaranScore: number;
+  studentName?: string;
+  customNotes?: string;
+  surahUjian?: string;
+}
+
 /**
- * Generate an automated pedagogical note for a Tahsin jilid
+ * Otomatis menghasilkan narasi evaluasi Ujian Al-Qur'an resmi Al-Azhar
+ * yang mengevaluasi secara spesifik 3 dimensi:
+ * 1. Tajwid (Ahkamut Tajwid, Mad, Ghunnah, Ikhfa')
+ * 2. Makhorijul Huruf (Artikulasi, Sifat Huruf Hijaiyyah)
+ * 3. Kelancaran (Kelancaran Tilawah, Waqaf & Ibtida', Tartil)
+ */
+export function generateAlQuranExamAutoEvaluation({
+  tajwidScore,
+  makhrajScore,
+  kelancaranScore,
+  studentName = 'Ananda',
+  customNotes,
+  surahUjian,
+}: AlQuranAutoEvaluationParams): string {
+  if (customNotes && customNotes.trim().length > 0 && !customNotes.startsWith('Target')) {
+    return customNotes;
+  }
+
+  const name = studentName || 'Ananda';
+  const avg = Math.round((tajwidScore + makhrajScore + kelancaranScore) / 3);
+
+  // 1. Aspek Makhorijul Huruf
+  let makhrajDesc = '';
+  if (makhrajScore >= 91) {
+    makhrajDesc = 'makhorijul huruf sangat fasih, presisi, dan konsisten pada setiap sifat huruf';
+  } else if (makhrajScore >= 81) {
+    makhrajDesc = 'artikulasi makhorijul huruf sudah fasih, tepat, dan mampu membedakan karakter huruf serupa';
+  } else if (makhrajScore >= 71) {
+    makhrajDesc = 'makhorijul huruf cukup baik, namun perlu penguatan pada huruf isti\'la dan desis hams';
+  } else {
+    makhrajDesc = 'makhorijul huruf perlu bimbingan dan pembiasaan talaqqi intensif';
+  }
+
+  // 2. Aspek Tajwid
+  let tajwidDesc = '';
+  if (tajwidScore >= 91) {
+    tajwidDesc = 'hukum tajwid (hukum nun/mim sukun, mad, ghunnah, dan ikhfa\') diterapkan secara sangat tepat dan mutqin';
+  } else if (tajwidScore >= 81) {
+    tajwidDesc = 'kaidah tajwid (mad thobi\'i, ghunnah, dan idgham) dikuasai dengan baik dan tertib';
+  } else if (tajwidScore >= 71) {
+    tajwidDesc = 'kaidah tajwid dasar dipahami cukup baik, perlu ketelitian pada panjang harakat mad dan dengung';
+  } else {
+    tajwidDesc = 'kaidah tajwid praktis memerlukan pendampingan muroja\'ah secara bertahap';
+  }
+
+  // 3. Aspek Kelancaran
+  let kelancaranDesc = '';
+  if (kelancaranScore >= 91) {
+    kelancaranDesc = 'tilawah Al-Qur\'an terbaca sangat lancar, tertib waqaf-ibtida\', dan tartil';
+  } else if (kelancaranScore >= 81) {
+    kelancaranDesc = 'tilawah Al-Qur\'an berjalan lancar, berirama tartil, dan memperhatikan tanda waqaf mushaf';
+  } else if (kelancaranScore >= 71) {
+    kelancaranDesc = 'kelancaran tilawah Al-Qur\'an cukup baik meski terkadang masih terhenti pada ayat panjang';
+  } else {
+    kelancaranDesc = 'kelancaran membaca ayat Al-Qur\'an perlu terus ditingkatkan melalui tadarus harian';
+  }
+
+  const surahKet = surahUjian ? ` pada ${surahUjian}` : '';
+
+  if (avg >= 91) {
+    return `Alhamdulillah, Ananda ${name} dinyatakan Lulus Ujian Al-Qur'an${surahKet} dengan predikat Mumtaz. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+  } else if (avg >= 81) {
+    return `Ananda ${name} berhasil menuntaskan Ujian Al-Qur'an${surahKet} dengan predikat Jayyid Jiddan. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+  } else if (avg >= 71) {
+    return `Ananda ${name} telah menempuh Ujian Al-Qur'an${surahKet} dengan predikat Jayyid. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+  } else {
+    return `Ananda ${name} dalam pembinaan Ujian Al-Qur'an${surahKet}. ${capitalizeFirst(makhrajDesc)}, ${tajwidDesc}, serta ${kelancaranDesc}.`;
+  }
+}
+
+function capitalizeFirst(text: string): string {
+  if (!text) return '';
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Generate an automated pedagogical note for a Tahsin jilid / Al-Qur'an
  * based on the teacher's score and curriculum competencies.
  */
 export function getAutomatedTahsinJilidNote(
@@ -324,6 +419,17 @@ export function getAutomatedTahsinJilidNote(
   // If teacher already wrote a custom meaningful note (not empty and not default placeholder)
   if (customNote && customNote.trim().length > 0 && !customNote.startsWith('Target kurikulum')) {
     return customNote;
+  }
+
+  // Jilid 7 adalah tingkatan Ujian Al-Qur'an
+  if (jilid === 7) {
+    return generateAlQuranExamAutoEvaluation({
+      tajwidScore: score,
+      makhrajScore: score,
+      kelancaranScore: score,
+      studentName,
+      customNotes: customNote,
+    });
   }
 
   // Auto-generate note tailored to jilid and score tier
@@ -342,6 +448,8 @@ export function getAutomatedTahsinJilidNote(
         return 'Sangat fasih menerapkan hukum Alif Lam Syamsiyyah/Qamariyyah, ghunnah, mad wajib-jaiz, dan lafdzul jalalah.';
       case 6:
         return 'Sangat mutqin dalam hukum idgham, iqlab, ikhfa haqiqi, waqaf bertasydid, huruf muqatha\'ah, serta siap tadarus Al-Qur\'an 30 Juz.';
+      case 7:
+        return 'Sangat fasih dalam makhorijul huruf, mutqin dalam penerapan hukum tajwid, serta tilawah Al-Qur\'an sangat lancar dan tartil.';
       default:
         return 'Sangat mutqin dan fasih dalam tilawah serta kaidah tajwid praktis.';
     }
@@ -360,6 +468,8 @@ export function getAutomatedTahsinJilidNote(
         return 'Lancar menerapkan dengung ghunnah, mad panjang 4-5 harakat, serta waqaf ta marbuthah secara teratur.';
       case 6:
         return 'Lancar dan fasih membedakan dengung ikhfa, idgham, dan tanda waqaf; menunjukkan kemandirian tilawah Al-Qur\'an.';
+      case 7:
+        return 'Makhorijul huruf tepat dan fasih, kaidah tajwid dikuasai dengan baik, serta tilawah Al-Qur\'an berjalan lancar dan tertib.';
       default:
         return 'Lancar dan baik dalam menguasai kaidah tilawah dan tajwid.';
     }
@@ -378,6 +488,8 @@ export function getAutomatedTahsinJilidNote(
         return 'Cukup menguasai tajwid jilid 5, perlu melatih kestabilan dengung ghunnah dan panjang mad wajib.';
       case 6:
         return 'Cukup baik membaca hukum tajwid nun/mim mati, perlu memperhatikan kesempurnaan dengung ikhfa dan idgham.';
+      case 7:
+        return 'Cukup menguasai makhorijul huruf dan kaidah tajwid dasar, kelancaran tilawah Al-Qur\'an cukup baik, latih kestabilan waqaf.';
       default:
         return 'Cukup menguasai materi jilid, perlu penguatan latihan mandiri.';
     }
@@ -396,6 +508,8 @@ export function getAutomatedTahsinJilidNote(
         return 'Perlu pendampingan khusus pada pengenalan Alif Lam dan panjang mad wajib serta ghunnah.';
       case 6:
         return 'Perlu muroja\'ah mendalam pada hukum tajwid idgham dan ikhfa sebelum melangkah ke tadarus mushaf.';
+      case 7:
+        return 'Perlu bimbingan intensif dalam ketepatan makhorijul huruf, penerapan hukum tajwid, serta kelancaran tilawah Al-Qur\'an.';
       default:
         return 'Perlu bimbingan dan muroja\'ah lebih intensif pada materi jilid ini.';
     }
@@ -412,6 +526,9 @@ export interface ExamResultRow {
 }
 
 export function getExamResultRows(reportData: StudentReportData): ExamResultRow[] {
+  const alqExam = reportData.tahsin?.alQuranExam;
+  const studentName = reportData.student?.name || 'Santri';
+
   if (reportData.examResults && reportData.examResults.length > 0) {
     // Filter out item 3 (Muroja'ah) yang dilingkari merah untuk dibuang
     const filtered = reportData.examResults
@@ -422,15 +539,31 @@ export function getExamResultRows(reportData: StudentReportData): ExamResultRow[
       return filtered.map((e, idx) => {
         let cleanSubject = idx === 0
           ? "Tahfiz Al-Qur'an (Kelancaran & Ketepatan Hafalan)"
-          : "Tahsin (Makhorijul Huruf dan Tajwid)";
+          : "Tahsin Al-Qur'an (Tajwid, Makhorijul Huruf & Kelancaran)";
+
+        let noteText = e.notes;
+        let scoreVal = e.score;
+
+        // Jika row 2 dan ada data spesifik alQuranExam, sinkronkan catatan otomatisnya
+        if (idx === 1 && alqExam) {
+          scoreVal = alqExam.averageScore || e.score;
+          noteText = alqExam.autoEvaluation || generateAlQuranExamAutoEvaluation({
+            tajwidScore: alqExam.tajwidScore,
+            makhrajScore: alqExam.makhrajScore,
+            kelancaranScore: alqExam.kelancaranScore,
+            studentName,
+            customNotes: alqExam.customNotes,
+            surahUjian: alqExam.surahUjian,
+          });
+        }
 
         return {
           no: idx + 1,
           subject: cleanSubject,
-          score: e.score,
-          letterGrade: e.letterGrade || getLetterScore(e.score),
-          predicate: (e.predicate as any) || (getLetterScore(e.score) === 'A' ? 'Mumtaz' : getLetterScore(e.score) === 'B' ? 'Jayyid Jiddan' : getLetterScore(e.score) === 'C' ? 'Jayyid' : getLetterScore(e.score) === 'D' ? 'Maqbul' : 'Rasib'),
-          notes: e.notes,
+          score: scoreVal,
+          letterGrade: e.letterGrade || getLetterScore(scoreVal),
+          predicate: (e.predicate as any) || (getLetterScore(scoreVal) === 'A' ? 'Mumtaz' : getLetterScore(scoreVal) === 'B' ? 'Jayyid Jiddan' : getLetterScore(scoreVal) === 'C' ? 'Jayyid' : getLetterScore(scoreVal) === 'D' ? 'Maqbul' : 'Rasib'),
+          notes: noteText,
         };
       });
     }
@@ -441,8 +574,22 @@ export function getExamResultRows(reportData: StudentReportData): ExamResultRow[
     ? Math.round(tahfizScores.reduce((a, b) => a + b, 0) / tahfizScores.length)
     : 92;
 
-  const avgTahsin = reportData.tahsin.averageScore || 90;
-  const studentName = reportData.student?.name || 'Santri';
+  const avgTahsin = alqExam?.averageScore || reportData.tahsin.averageScore || 93;
+  const tahsinExamNote = alqExam
+    ? (alqExam.autoEvaluation || generateAlQuranExamAutoEvaluation({
+        tajwidScore: alqExam.tajwidScore,
+        makhrajScore: alqExam.makhrajScore,
+        kelancaranScore: alqExam.kelancaranScore,
+        studentName,
+        customNotes: alqExam.customNotes,
+        surahUjian: alqExam.surahUjian,
+      }))
+    : generateAlQuranExamAutoEvaluation({
+        tajwidScore: reportData.tahsin.ahkamutTajwid || avgTahsin,
+        makhrajScore: reportData.tahsin.makharijulHuruf || avgTahsin,
+        kelancaranScore: reportData.tahsin.fashahahTartil || avgTahsin,
+        studentName,
+      });
 
   return [
     {
@@ -459,15 +606,11 @@ export function getExamResultRows(reportData: StudentReportData): ExamResultRow[
     },
     {
       no: 2,
-      subject: "Tahsin (Makhorijul Huruf dan Tajwid)",
+      subject: "Tahsin Al-Qur'an (Tajwid, Makhorijul Huruf & Kelancaran)",
       score: avgTahsin,
       letterGrade: getLetterScore(avgTahsin),
       predicate: avgTahsin >= 91 ? 'Mumtaz' : avgTahsin >= 81 ? 'Jayyid Jiddan' : avgTahsin >= 71 ? 'Jayyid' : avgTahsin >= 61 ? 'Maqbul' : 'Rasib',
-      notes: avgTahsin >= 91
-        ? `Fasih dalam melafalkan makhorijul huruf, kaidah mad, dan sifat huruf serta hukum tajwid sesuai kaidah resmi Al-Azhar.`
-        : avgTahsin >= 81
-        ? `Bagus dalam penerapan makhorijul huruf dan kaidah tajwid praktis, pertahankan ketelitian bunyi huruf.`
-        : `Cukup memahami makhorijul huruf dan kaidah tajwid dasar, perlu pembiasaan tilawah harian secara terbimbing.`,
+      notes: tahsinExamNote,
     },
   ];
 }

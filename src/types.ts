@@ -69,6 +69,21 @@ export interface IqroJilidRecord {
   notes?: string;
 }
 
+export interface AlQuranExamRecord {
+  tajwidScore: number; // Evaluasi Tajwid (0-100)
+  makhrajScore: number; // Evaluasi Makhorijul Huruf (0-100)
+  kelancaranScore: number; // Evaluasi Kelancaran Tilawah (0-100)
+  averageScore: number; // Rata-rata Ujian Al-Qur'an
+  letterGrade?: 'A' | 'B' | 'C' | 'D' | 'E';
+  predicate?: 'Mumtaz' | 'Jayyid Jiddan' | 'Jayyid' | 'Maqbul' | 'Rasib';
+  status: 'Lulus' | 'Sedang Ditempuh' | 'Perlu Pembinaan';
+  autoEvaluation: string; // Kata-kata evaluasi otomatis meliputi tajwid, makhraj, dan kelancaran
+  customNotes?: string; // Catatan khusus guru (opsional)
+  surahUjian?: string; // Surah/Ayat yang diujikan (e.g. "QS. Al-Baqarah: 1-20" atau "Juz 30")
+  examinerName?: string; // Nama Penguji
+  date?: string;
+}
+
 export interface TahsinGrade {
   jilid: IqroJilid; // 1 s.d 6
   halaman: number; // 1 s.d 32
@@ -80,6 +95,7 @@ export interface TahsinGrade {
   notes: string;
   lastUpdated: string;
   jilidHistory?: Record<IqroJilid, IqroJilidRecord>; // Rekap Capaian Jilid 1 - 6
+  alQuranExam?: AlQuranExamRecord; // Data Evaluasi Ujian Al-Qur'an (Tajwid, Makhorijul Huruf, Kelancaran)
   // Compatibility fields:
   makharijulHuruf: number; // 0-100
   ahkamutTajwid: number; // 0-100

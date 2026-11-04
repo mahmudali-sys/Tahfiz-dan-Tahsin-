@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Download, Printer, X, FileText, Image as ImageIcon, Upload, RotateCcw, Check, Sparkles, Edit3, Award, BookOpen } from 'lucide-react';
-import { StudentReportData, SchoolSettings, ExamResult, IqroStatus } from '../types';
+import { Download, Printer, X, FileText, Image as ImageIcon, Upload, RotateCcw, Check, Sparkles, Edit3, Award, BookOpen, CheckCircle2 } from 'lucide-react';
+import { StudentReportData, SchoolSettings, ExamResult, IqroStatus, AlQuranExamRecord } from '../types';
 import {
   ALAZHAR_TAHSIN_CURRICULUM,
   getTahsinCurriculum,
@@ -11,6 +11,7 @@ import {
   RENTANG_NILAI_STANDARDS,
   getAutomatedTahsinJilidNote,
   getExamResultRows,
+  generateAlQuranExamAutoEvaluation,
 } from '../data/alazharReportFormat';
 import { IQRO_AMM_JILID_DATA } from '../data/iqroData';
 import { generateRapotPDF, isClassWithoutIqro } from '../utils/pdfGenerator';
@@ -49,14 +50,43 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
   const [foundationLogoDraft, setFoundationLogoDraft] = useState<string>(settings.foundationLogo || '');
   const [logoSaveSuccess, setLogoSaveSuccess] = useState(false);
 
-  // Modal Edit Hasil Ujian & Catatan Evaluasi Jilid Iqro'
+  // Modal Edit Hasil Ujian & Catatan Evaluasi Jilid Iqro' & Ujian Al-Qur'an
   const [isExamModalOpen, setIsExamModalOpen] = useState(false);
-  const [modalTab, setModalTab] = useState<'exams' | 'iqro'>('exams');
+  const [modalTab, setModalTab] = useState<'alquran' | 'exams' | 'iqro'>('alquran');
   const [examSaveSuccess, setExamSaveSuccess] = useState(false);
   const examRows = getExamResultRows(reportData);
   const [examDrafts, setExamDrafts] = useState<Array<{ name: string; score: number; notes: string }>>(() => {
     return examRows.map((r) => ({ name: r.subject, score: r.score, notes: r.notes }));
   });
+
+  // State untuk Ujian Al-Qur'an (Tajwid, Makhorijul Huruf, Kelancaran)
+  const initialAlQuranDraft = useMemo(() => {
+    const existing = reportData.tahsin.alQuranExam;
+    const tajwid = existing?.tajwidScore ?? (reportData.tahsin.ahkamutTajwid || 94);
+    const makhraj = existing?.makhrajScore ?? (reportData.tahsin.makharijulHuruf || 93);
+    const kelancaran = existing?.kelancaranScore ?? (reportData.tahsin.fashahahTartil || 95);
+    const surah = existing?.surahUjian || "Juz 30 (Al-A'la s.d. An-Nas)";
+    const custom = existing?.customNotes || '';
+    const autoNotes = existing?.autoEvaluation || generateAlQuranExamAutoEvaluation({
+      tajwidScore: tajwid,
+      makhrajScore: makhraj,
+      kelancaranScore: kelancaran,
+      studentName: reportData.student?.name,
+      customNotes: custom,
+      surahUjian: surah,
+    });
+    return {
+      tajwidScore: tajwid,
+      makhrajScore: makhraj,
+      kelancaranScore: kelancaran,
+      surahUjian: surah,
+      customNotes: custom,
+      autoEvaluation: autoNotes,
+      status: existing?.status || 'Lulus',
+    };
+  }, [reportData]);
+
+  const [alQuranDraft, setAlQuranDraft] = useState(initialAlQuranDraft);
 
   // State untuk Evaluasi Jilid Iqro' 1 s.d. 6
   const initialJilidDrafts = useMemo(() => {
@@ -83,20 +113,12 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
       const rows = getExamResultRows(reportData);
       setExamDrafts(rows.map((r) => ({ name: r.subject, score: r.score, notes: r.notes })));
       setJilidDrafts(initialJilidDrafts);
+      setAlQuranDraft(initialAlQuranDraft);
     }
-  }, [reportData, isOpen, initialJilidDrafts]);
+  }, [reportData, isOpen, initialJilidDrafts, initialAlQuranDraft]);
 
   const handleSaveExams = () => {
     if (!reportData) return;
-    const updatedExamResults: ExamResult[] = examDrafts.map((d, idx) => ({
-      id: `exam-${idx + 1}`,
-      name: d.name,
-      score: d.score,
-      letterGrade: getLetterScore(d.score),
-      predicate: d.score >= 91 ? 'Mumtaz' : d.score >= 81 ? 'Jayyid Jiddan' : d.score >= 71 ? 'Jayyid' : d.score >= 61 ? 'Maqbul' : 'Rasib',
-      notes: d.notes,
-      examinerName: teacherName || settings.coordinatorName || 'Ustadz Pembimbing',
-    }));
 
     // Simpan juga pembaruan evaluasi per Jilid Iqro'
     const updatedJilidHistory: any = { ...(reportData.tahsin?.jilidHistory || {}) };
@@ -111,12 +133,64 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
       };
     });
 
+    // Simpan juga pembaruan evaluasi Ujian Al-Qur'an (Tajwid, Makhorijul Huruf, Kelancaran)
+    const alqAvg = Math.round((alQuranDraft.tajwidScore + alQuranDraft.makhrajScore + alQuranDraft.kelancaranScore) / 3);
+    const liveAutoNotes = generateAlQuranExamAutoEvaluation({
+      tajwidScore: alQuranDraft.tajwidScore,
+      makhrajScore: alQuranDraft.makhrajScore,
+      kelancaranScore: alQuranDraft.kelancaranScore,
+      studentName: reportData.student?.name,
+      customNotes: alQuranDraft.customNotes,
+      surahUjian: alQuranDraft.surahUjian,
+    });
+
+    const updatedAlQuranExam: AlQuranExamRecord = {
+      tajwidScore: alQuranDraft.tajwidScore,
+      makhrajScore: alQuranDraft.makhrajScore,
+      kelancaranScore: alQuranDraft.kelancaranScore,
+      averageScore: alqAvg,
+      letterGrade: getLetterScore(alqAvg),
+      predicate: alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul',
+      status: alQuranDraft.status as any,
+      autoEvaluation: liveAutoNotes,
+      customNotes: alQuranDraft.customNotes,
+      surahUjian: alQuranDraft.surahUjian,
+      date: new Date().toISOString().split('T')[0],
+      examinerName: teacherName || settings.coordinatorName || 'Ustadz Pembimbing',
+    };
+
+    // Sinkronkan juga ke examDrafts baris 2 (Tahsin) jika belum ada custom text
+    const updatedExamResults: ExamResult[] = examDrafts.map((d, idx) => {
+      let scoreVal = d.score;
+      let noteVal = d.notes;
+      if (idx === 1) {
+        scoreVal = alqAvg;
+        if (!d.notes || d.notes.trim().length === 0 || d.notes.includes('Ujian Al-Qur\'an')) {
+          noteVal = liveAutoNotes;
+        }
+      }
+      return {
+        id: `exam-${idx + 1}`,
+        name: d.name,
+        score: scoreVal,
+        letterGrade: getLetterScore(scoreVal),
+        predicate: scoreVal >= 91 ? 'Mumtaz' : scoreVal >= 81 ? 'Jayyid Jiddan' : scoreVal >= 71 ? 'Jayyid' : scoreVal >= 61 ? 'Maqbul' : 'Rasib',
+        notes: noteVal,
+        examinerName: teacherName || settings.coordinatorName || 'Ustadz Pembimbing',
+      };
+    });
+
     const updatedReport: StudentReportData = {
       ...reportData,
       examResults: updatedExamResults,
       tahsin: {
         ...reportData.tahsin,
         jilidHistory: updatedJilidHistory,
+        alQuranExam: updatedAlQuranExam,
+        // Backward compatibility
+        ahkamutTajwid: alQuranDraft.tajwidScore,
+        makharijulHuruf: alQuranDraft.makhrajScore,
+        fashahahTartil: alQuranDraft.kelancaranScore,
       },
     };
 
@@ -497,7 +571,7 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                   <span>1. Tahsin (Evaluasi Capaian Pembelajaran Metode Iqro' AMM Yogyakarta)</span>
                 </div>
 
-                {/* TABEL TAHSIN (LENGKAP EVALUASI PER JILID IQRO') */}
+                {/* TABEL TAHSIN (LENGKAP EVALUASI PER JILID IQRO' & UJIAN AL-QUR'AN) */}
                 <div className="overflow-x-auto mb-2.5">
                   <table className="w-full border-collapse border border-black text-[9px] sm:text-[9.5px]">
                     <thead>
@@ -508,8 +582,8 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                         <th rowSpan={2} className="border border-black py-0.5 px-1 text-center font-bold w-14">
                           Mata Pelajaran
                         </th>
-                        <th rowSpan={2} className="border border-black py-0.5 px-1 text-center font-bold w-13">
-                          Jilid Iqro'
+                        <th rowSpan={2} className="border border-black py-0.5 px-1 text-center font-bold w-14">
+                          Jilid / Tingkat
                         </th>
                         <th colSpan={3} className="border border-black py-0.5 px-1 text-center font-bold">
                           Aspek Penilaian
@@ -518,11 +592,11 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                           Keterangan Kenaikan Jilid
                         </th>
                         <th rowSpan={2} className="border border-black py-0.5 px-1.5 text-center font-bold">
-                          Hasil Evaluasi Tahsin per Jilid Iqro'
+                          Hasil Evaluasi Tahsin (Iqro' & Ujian Al-Qur'an)
                         </th>
                       </tr>
                       <tr className="bg-white">
-                        <th className="border border-black py-0.5 px-1 text-center font-bold">Materi Pokok Iqro'</th>
+                        <th className="border border-black py-0.5 px-1 text-center font-bold">Materi Pokok (Iqro' & Al-Qur'an)</th>
                         <th className="border border-black py-0.5 px-0.5 text-center font-bold w-8">Angka</th>
                         <th className="border border-black py-0.5 px-0.5 text-center font-bold w-8">Huruf</th>
                       </tr>
@@ -530,37 +604,63 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                     <tbody>
                       {displayedCurriculum.flatMap((group, gIdx) => {
                         const isFirstGroup = gIdx === 0;
+                        const isAlQuranGroup = group.jilid === 7 || group.jilidLabel === "Al-Qur'an";
 
-                        // Hitung nilai rata-rata guru pada jilid ini untuk menghasilkan catatan otomatis
-                        const jilidScores = group.aspects.map((aspect) => {
-                          let sc = aspect.defaultScore;
-                          if (tahsin.aspects && tahsin.aspects.length > 0) {
-                            const found = tahsin.aspects.find(
-                              (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
-                            );
-                            if (found) sc = found.score;
-                            else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
+                        // Ambil nilai untuk Ujian Al-Qur'an atau Jilid Iqro'
+                        let jilidAutoNote = '';
+                        let groupKeterangan = group.keterangan;
+
+                        if (isAlQuranGroup) {
+                          const alq = tahsin.alQuranExam;
+                          const tScore = alq?.tajwidScore ?? 94;
+                          const mScore = alq?.makhrajScore ?? 93;
+                          const kScore = alq?.kelancaranScore ?? 95;
+                          groupKeterangan = alq?.status === 'Perlu Pembinaan' ? 'PERLU PEMBINAAN' : group.keterangan;
+                          jilidAutoNote = alq?.autoEvaluation || generateAlQuranExamAutoEvaluation({
+                            tajwidScore: tScore,
+                            makhrajScore: mScore,
+                            kelancaranScore: kScore,
+                            studentName: student.name,
+                            customNotes: alq?.customNotes,
+                            surahUjian: alq?.surahUjian,
+                          });
+                        } else {
+                          // Hitung nilai rata-rata guru pada jilid ini untuk menghasilkan catatan otomatis
+                          const jilidScores = group.aspects.map((aspect) => {
+                            let sc = aspect.defaultScore;
+                            if (tahsin.aspects && tahsin.aspects.length > 0) {
+                              const found = tahsin.aspects.find(
+                                (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
+                              );
+                              if (found) sc = found.score;
+                              else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
+                                sc = tahsin.jilidHistory[group.jilid as any].score;
+                              }
+                            } else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
                               sc = tahsin.jilidHistory[group.jilid as any].score;
                             }
-                          } else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
-                            sc = tahsin.jilidHistory[group.jilid as any].score;
-                          }
-                          return sc;
-                        });
-                        const avgJilidScore = Math.round(jilidScores.reduce((a, b) => a + b, 0) / jilidScores.length);
-                        const jilidAutoNote = getAutomatedTahsinJilidNote(
-                          group.jilid,
-                          avgJilidScore,
-                          student.name,
-                          tahsin.jilidHistory?.[group.jilid as any]?.notes
-                        );
+                            return sc;
+                          });
+                          const avgJilidScore = Math.round(jilidScores.reduce((a, b) => a + b, 0) / jilidScores.length);
+                          jilidAutoNote = getAutomatedTahsinJilidNote(
+                            group.jilid,
+                            avgJilidScore,
+                            student.name,
+                            tahsin.jilidHistory?.[group.jilid as any]?.notes
+                          );
+                        }
 
                         return group.aspects.map((aspect, aIdx) => {
                           const isFirstOfGroup = aIdx === 0;
 
-                          // Lookup nilai
+                          // Lookup nilai spesifik
                           let scoreVal = aspect.defaultScore;
-                          if (tahsin.aspects && tahsin.aspects.length > 0) {
+                          if (isAlQuranGroup) {
+                            const alq = tahsin.alQuranExam;
+                            if (aspect.id === 'alq_tajwid') scoreVal = alq?.tajwidScore ?? 94;
+                            else if (aspect.id === 'alq_makhraj') scoreVal = alq?.makhrajScore ?? 93;
+                            else if (aspect.id === 'alq_kelancaran') scoreVal = alq?.kelancaranScore ?? 95;
+                          } else if (tahsin.aspects && tahsin.aspects.length > 0) {
                             const found = tahsin.aspects.find(
                               (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
                             );
@@ -575,7 +675,7 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                           const letterVal = getLetterScore(scoreVal);
 
                           return (
-                            <tr key={aspect.id} className="hover:bg-slate-50/50">
+                            <tr key={aspect.id} className={isAlQuranGroup ? "bg-emerald-50/30 hover:bg-emerald-50/60" : "hover:bg-slate-50/50"}>
                               {isFirstGroup && isFirstOfGroup && (
                                 <td
                                   rowSpan={totalTahsinAspects}
@@ -595,15 +695,21 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                               {isFirstOfGroup && (
                                 <td
                                   rowSpan={group.aspects.length}
-                                  className="border border-black text-center font-bold align-middle py-0.5 px-0.5 text-[8.5px] sm:text-[9px]"
+                                  className={`border border-black text-center font-bold align-middle py-0.5 px-0.5 text-[8.5px] sm:text-[9px] ${
+                                    isAlQuranGroup ? 'bg-emerald-100/60 text-emerald-950 font-black' : ''
+                                  }`}
                                 >
-                                  Iqro' {group.jilid}
+                                  {isAlQuranGroup ? "Al-Qur'an" : `Iqro' ${group.jilid}`}
                                 </td>
                               )}
                               <td className="border border-black py-0.5 px-1.5 text-left leading-tight">
-                                {aspect.name}
+                                {isAlQuranGroup ? (
+                                  <span className="font-semibold text-slate-900">{aspect.name}</span>
+                                ) : (
+                                  aspect.name
+                                )}
                               </td>
-                              <td className="border border-black py-0.5 px-0.5 text-center font-mono">
+                              <td className="border border-black py-0.5 px-0.5 text-center font-mono font-semibold">
                                 {scoreVal}
                               </td>
                               <td className="border border-black py-0.5 px-0.5 text-center font-bold">
@@ -612,15 +718,19 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                               {isFirstOfGroup && (
                                 <td
                                   rowSpan={group.aspects.length}
-                                  className="border border-black text-center font-bold align-middle py-0.5 px-1 text-[8px] sm:text-[8.5px]"
+                                  className={`border border-black text-center font-bold align-middle py-0.5 px-1 text-[8px] sm:text-[8.5px] ${
+                                    isAlQuranGroup ? 'bg-emerald-100/50 text-emerald-900' : ''
+                                  }`}
                                 >
-                                  {group.keterangan}
+                                  {groupKeterangan}
                                 </td>
                               )}
                               {isFirstOfGroup && (
                                 <td
                                   rowSpan={group.aspects.length}
-                                  className="border border-black text-left align-middle py-0.5 px-1.5 text-[7.5px] sm:text-[8px] leading-snug italic text-slate-800"
+                                  className={`border border-black text-left align-middle py-0.5 px-1.5 text-[7.5px] sm:text-[8px] leading-snug italic text-slate-800 ${
+                                    isAlQuranGroup ? 'bg-emerald-50/40 text-emerald-950 font-medium' : ''
+                                  }`}
                                 >
                                   {jilidAutoNote}
                                 </td>
@@ -1011,35 +1121,263 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
               </button>
             </div>
 
-            {/* TAB SELECTOR: Hasil Ujian vs Evaluasi Jilid Iqro' */}
-            <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-xl">
+            {/* TAB SELECTOR: Ujian Al-Qur'an vs Hasil Ujian vs Evaluasi Jilid Iqro' */}
+            <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setModalTab('alquran')}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  modalTab === 'alquran'
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200/60'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <span>Ujian Al-Qur'an (Tajwid, Makhraj, Kelancaran)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setModalTab('exams')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   modalTab === 'exams'
                     ? 'bg-white text-teal-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200/60'
                 }`}
               >
                 <Award className="w-4 h-4 text-amber-500" />
-                <span>Hasil Ujian (Tahfiz & Tahsin)</span>
+                <span>Hasil Ujian Akhir (Rapot B)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setModalTab('iqro')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   modalTab === 'iqro'
                     ? 'bg-white text-teal-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200/60'
                 }`}
               >
                 <BookOpen className="w-4 h-4 text-emerald-600" />
-                <span>Hasil Evaluasi Tahsin per Jilid Iqro' (1 - 6)</span>
+                <span>Evaluasi Jilid Iqro' (1 - 6)</span>
               </button>
             </div>
 
-            {/* TAB 1: HASIL UJIAN */}
+            {/* TAB 1: UJIAN AL-QUR'AN (TAJWID, MAKHORIJUL HURUF & KELANCARAN DENGAN KATA-KATA OTOMATIS) */}
+            {modalTab === 'alquran' && (
+              <div className="space-y-4">
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <strong>Ujian Al-Qur'an Tahsin:</strong> Tiga aspek utama yang dinilai adalah <strong>Tajwid</strong>, <strong>Makhorijul Huruf</strong>, dan <strong>Kelancaran</strong>.
+                      <p className="text-[11px] text-emerald-800 mt-0.5">
+                        Narasi hasil evaluasi akan <strong>dibuat otomatis</strong> secara dinamis dan tercetak langsung di baris Al-Qur'an pada tabel Tahsin & Ujian.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 flex items-center gap-1 bg-emerald-800 text-white px-2.5 py-1 rounded-lg text-xs font-bold">
+                    <span>Rata-rata: {Math.round((alQuranDraft.tajwidScore + alQuranDraft.makhrajScore + alQuranDraft.kelancaranScore) / 3)}</span>
+                    <span className="text-emerald-300">({getLetterScore(Math.round((alQuranDraft.tajwidScore + alQuranDraft.makhrajScore + alQuranDraft.kelancaranScore) / 3))})</span>
+                  </div>
+                </div>
+
+                {/* 3 ASPEK PENILAIAN */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* 1. TAJWID */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800">1. Tajwid</span>
+                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {getLetterScore(alQuranDraft.tajwidScore)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      Hukum nun/mim sukun, mad, ghunnah musyaddadah, ikhfa', dan idgham.
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="range"
+                        min="50"
+                        max="100"
+                        value={alQuranDraft.tajwidScore}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setAlQuranDraft((prev) => ({ ...prev, tajwidScore: val }));
+                        }}
+                        className="flex-1 accent-emerald-700"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={alQuranDraft.tajwidScore}
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                          setAlQuranDraft((prev) => ({ ...prev, tajwidScore: val }));
+                        }}
+                        className="w-14 bg-white border border-slate-300 rounded-lg p-1 text-center font-bold text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. MAKHORIJUL HURUF */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800">2. Makhorijul Huruf</span>
+                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {getLetterScore(alQuranDraft.makhrajScore)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      Kefasihan tempat keluarnya huruf, sifat tebal-tipis, dan pembeda huruf serupa.
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="range"
+                        min="50"
+                        max="100"
+                        value={alQuranDraft.makhrajScore}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setAlQuranDraft((prev) => ({ ...prev, makhrajScore: val }));
+                        }}
+                        className="flex-1 accent-emerald-700"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={alQuranDraft.makhrajScore}
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                          setAlQuranDraft((prev) => ({ ...prev, makhrajScore: val }));
+                        }}
+                        className="w-14 bg-white border border-slate-300 rounded-lg p-1 text-center font-bold text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. KELANCARAN */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800">3. Kelancaran Tilawah</span>
+                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {getLetterScore(alQuranDraft.kelancaranScore)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      Kelancaran membaca, disiplin waqaf-ibtida', irama tartil, dan fashahah.
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="range"
+                        min="50"
+                        max="100"
+                        value={alQuranDraft.kelancaranScore}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setAlQuranDraft((prev) => ({ ...prev, kelancaranScore: val }));
+                        }}
+                        className="flex-1 accent-emerald-700"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={alQuranDraft.kelancaranScore}
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                          setAlQuranDraft((prev) => ({ ...prev, kelancaranScore: val }));
+                        }}
+                        className="w-14 bg-white border border-slate-300 rounded-lg p-1 text-center font-bold text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* PARAMETER TAMBAHAN: SURAH & STATUS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      Surah / Materi yang Diujikan:
+                    </label>
+                    <input
+                      type="text"
+                      value={alQuranDraft.surahUjian}
+                      onChange={(e) => setAlQuranDraft((prev) => ({ ...prev, surahUjian: e.target.value }))}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs text-slate-800"
+                      placeholder="e.g. Juz 30 (Al-A'la s.d. An-Nas) atau QS. Al-Baqarah: 1-20"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      Status Kelulusan Ujian Al-Qur'an:
+                    </label>
+                    <select
+                      value={alQuranDraft.status}
+                      onChange={(e) => setAlQuranDraft((prev) => ({ ...prev, status: e.target.value }))}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs text-slate-800 font-semibold"
+                    >
+                      <option value="Lulus">Lulus (Khatam Iqro' & Siap Tadarus Al-Qur'an)</option>
+                      <option value="Sedang Ditempuh">Sedang Ditempuh</option>
+                      <option value="Perlu Pembinaan">Perlu Pembinaan Intensif</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* PREVIEW KATA-KATA EVALUASI OTOMATIS */}
+                <div className="p-3.5 bg-gradient-to-br from-emerald-50 via-teal-50 to-white border-2 border-emerald-300 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Kata-kata Evaluasi Otomatis (Hasil Generate Tajwid, Makhraj & Kelancaran):</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const regenerated = generateAlQuranExamAutoEvaluation({
+                          tajwidScore: alQuranDraft.tajwidScore,
+                          makhrajScore: alQuranDraft.makhrajScore,
+                          kelancaranScore: alQuranDraft.kelancaranScore,
+                          studentName: student.name,
+                          surahUjian: alQuranDraft.surahUjian,
+                        });
+                        setAlQuranDraft((prev) => ({ ...prev, customNotes: '', autoEvaluation: regenerated }));
+                      }}
+                      className="text-[11px] text-emerald-800 hover:text-emerald-950 underline font-semibold cursor-pointer"
+                    >
+                      Segarkan Kata-kata Otomatis
+                    </button>
+                  </div>
+
+                  <div className="p-2.5 bg-white border border-emerald-200 rounded-lg text-xs italic text-slate-800 leading-relaxed shadow-2xs font-serif">
+                    "{generateAlQuranExamAutoEvaluation({
+                      tajwidScore: alQuranDraft.tajwidScore,
+                      makhrajScore: alQuranDraft.makhrajScore,
+                      kelancaranScore: alQuranDraft.kelancaranScore,
+                      studentName: student.name,
+                      customNotes: alQuranDraft.customNotes,
+                      surahUjian: alQuranDraft.surahUjian,
+                    })}"
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] text-slate-600 font-medium block mb-1">
+                      Catatan Kustom Guru (Opsional — kosongkan jika ingin menggunakan kata-kata otomatis di atas):
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={alQuranDraft.customNotes}
+                      onChange={(e) => setAlQuranDraft((prev) => ({ ...prev, customNotes: e.target.value }))}
+                      placeholder="Ketik catatan khusus guru di sini, atau biarkan kosong untuk memakai narasi otomatis resmi..."
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-800 focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: HASIL UJIAN */}
             {modalTab === 'exams' && (
               <div className="space-y-3.5">
                 {examDrafts.map((draft, idx) => (

@@ -11,6 +11,7 @@ import {
   RENTANG_NILAI_STANDARDS,
   getAutomatedTahsinJilidNote,
   getExamResultRows,
+  generateAlQuranExamAutoEvaluation,
 } from '../data/alazharReportFormat';
 
 export function drawAlAzharLogo(doc: jsPDF, x: number, y: number, radius: number) {
@@ -230,38 +231,63 @@ export function generateRapotPDF(
 
   curriculum.forEach((jilidGroup) => {
     const jilidRowsCount = jilidGroup.aspects.length;
+    const isAlQuran = jilidGroup.jilid === 7 || jilidGroup.jilidLabel === "Al-Qur'an";
 
-    // Hitung rata-rata nilai jilid ini untuk catatan otomatis
-    let jilidScoreSum = 0;
-    jilidGroup.aspects.forEach((asp) => {
-      let sc = asp.defaultScore;
-      if (tahsin.aspects && tahsin.aspects.length > 0) {
-        const found = tahsin.aspects.find(
-          (a) => a.key === asp.id || a.name.toLowerCase().includes(asp.name.toLowerCase().slice(0, 10))
-        );
-        if (found) sc = found.score;
-        else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]?.score) {
+    let jilidAutoNote = '';
+    let groupKeterangan = jilidGroup.keterangan;
+
+    if (isAlQuran) {
+      const alq = tahsin.alQuranExam;
+      const tScore = alq?.tajwidScore ?? 94;
+      const mScore = alq?.makhrajScore ?? 93;
+      const kScore = alq?.kelancaranScore ?? 95;
+      groupKeterangan = alq?.status === 'Perlu Pembinaan' ? 'PERLU PEMBINAAN' : jilidGroup.keterangan;
+      jilidAutoNote = alq?.autoEvaluation || generateAlQuranExamAutoEvaluation({
+        tajwidScore: tScore,
+        makhrajScore: mScore,
+        kelancaranScore: kScore,
+        studentName: student.name,
+        customNotes: alq?.customNotes,
+        surahUjian: alq?.surahUjian,
+      });
+    } else {
+      // Hitung rata-rata nilai jilid ini untuk catatan otomatis
+      let jilidScoreSum = 0;
+      jilidGroup.aspects.forEach((asp) => {
+        let sc = asp.defaultScore;
+        if (tahsin.aspects && tahsin.aspects.length > 0) {
+          const found = tahsin.aspects.find(
+            (a) => a.key === asp.id || a.name.toLowerCase().includes(asp.name.toLowerCase().slice(0, 10))
+          );
+          if (found) sc = found.score;
+          else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]?.score) {
+            sc = tahsin.jilidHistory[jilidGroup.jilid as any].score;
+          }
+        } else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]?.score) {
           sc = tahsin.jilidHistory[jilidGroup.jilid as any].score;
         }
-      } else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]?.score) {
-        sc = tahsin.jilidHistory[jilidGroup.jilid as any].score;
-      }
-      jilidScoreSum += sc;
-    });
-    const jilidAvgScore = Math.round(jilidScoreSum / jilidRowsCount);
-    const jilidAutoNote = getAutomatedTahsinJilidNote(
-      jilidGroup.jilid,
-      jilidAvgScore,
-      student.name,
-      tahsin.jilidHistory?.[jilidGroup.jilid as any]?.notes
-    );
+        jilidScoreSum += sc;
+      });
+      const jilidAvgScore = Math.round(jilidScoreSum / jilidRowsCount);
+      jilidAutoNote = getAutomatedTahsinJilidNote(
+        jilidGroup.jilid,
+        jilidAvgScore,
+        student.name,
+        tahsin.jilidHistory?.[jilidGroup.jilid as any]?.notes
+      );
+    }
 
     jilidGroup.aspects.forEach((aspect, aIdx) => {
       const isFirstOfJilid = aIdx === 0;
 
       // Cari apakah student memiliki nilai spesifik pada aspek ini
       let scoreNum = aspect.defaultScore;
-      if (tahsin.aspects && tahsin.aspects.length > 0) {
+      if (isAlQuran) {
+        const alq = tahsin.alQuranExam;
+        if (aspect.id === 'alq_tajwid') scoreNum = alq?.tajwidScore ?? 94;
+        else if (aspect.id === 'alq_makhraj') scoreNum = alq?.makhrajScore ?? 93;
+        else if (aspect.id === 'alq_kelancaran') scoreNum = alq?.kelancaranScore ?? 95;
+      } else if (tahsin.aspects && tahsin.aspects.length > 0) {
         const found = tahsin.aspects.find(
           (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
         );
@@ -293,19 +319,19 @@ export function generateRapotPDF(
         isFirstRowOfAll = false;
       }
 
-      // Jilid Iqro' (Rowspan per jilid)
+      // Jilid Iqro' / Tingkat (Rowspan per jilid)
       if (isFirstOfJilid) {
         rowCells.push({
-          content: `Iqro' ${jilidGroup.jilid}`,
+          content: isAlQuran ? "Al-Qur'an" : `Iqro' ${jilidGroup.jilid}`,
           rowSpan: jilidRowsCount,
-          styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 5 },
+          styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: isAlQuran ? 5.2 : 5 },
         });
       }
 
-      // Aspek Penilaian: Materi Pokok Iqro'
+      // Aspek Penilaian: Materi Pokok
       rowCells.push({
         content: aspect.name,
-        styles: { halign: 'left', valign: 'middle' },
+        styles: { halign: 'left', valign: 'middle', fontStyle: isAlQuran ? 'bold' : 'normal' },
       });
 
       // Aspek Penilaian: Angka
@@ -323,15 +349,15 @@ export function generateRapotPDF(
       // Keterangan Kenaikan Jilid (Rowspan per jilid)
       if (isFirstOfJilid) {
         rowCells.push({
-          content: jilidGroup.keterangan,
+          content: groupKeterangan,
           rowSpan: jilidRowsCount,
           styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 4.8 },
         });
-        // Hasil Evaluasi Tahsin per Jilid Iqro' (Rowspan per jilid)
+        // Hasil Evaluasi Tahsin per Jilid Iqro' & Al-Qur'an (Rowspan per jilid)
         rowCells.push({
           content: jilidAutoNote,
           rowSpan: jilidRowsCount,
-          styles: { halign: 'left', valign: 'middle', fontStyle: 'italic', fontSize: 4.8 },
+          styles: { halign: 'left', valign: 'middle', fontStyle: 'italic', fontSize: 4.7 },
         });
       }
 
@@ -346,8 +372,8 @@ export function generateRapotPDF(
     tableWidth: contentWidth,
     pageBreak: 'avoid',
     styles: {
-      fontSize: 5.4,
-      cellPadding: 0.45,
+      fontSize: 5.0,
+      cellPadding: 0.35,
       textColor: [0, 0, 0],
       lineColor: [0, 0, 0],
       lineWidth: 0.12,
@@ -359,32 +385,32 @@ export function generateRapotPDF(
       fontStyle: 'bold',
       halign: 'center',
       valign: 'middle',
-      fontSize: 5.6,
+      fontSize: 5.2,
       lineColor: [0, 0, 0],
       lineWidth: 0.12,
-      cellPadding: 0.5,
+      cellPadding: 0.4,
     },
     columnStyles: {
       0: { cellWidth: 5 },  // No
       1: { cellWidth: 14 }, // Mata Pelajaran
-      2: { cellWidth: 12 }, // Jilid Iqro'
-      3: { cellWidth: 58 }, // Materi Pokok Iqro'
+      2: { cellWidth: 13 }, // Jilid / Tingkat
+      3: { cellWidth: 57 }, // Materi Pokok
       4: { cellWidth: 9 },  // Angka
       5: { cellWidth: 9 },  // Huruf
       6: { cellWidth: 28 }, // Keterangan Kenaikan Jilid
-      7: { cellWidth: 55 }, // Hasil Evaluasi Tahsin per Jilid Iqro'
+      7: { cellWidth: 55 }, // Hasil Evaluasi Tahsin
     },
     head: [
       [
         { content: 'No', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
         { content: 'Mata Pelajaran', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
-        { content: "Jilid Iqro'", rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: "Jilid / Tingkat", rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
         { content: 'Aspek Penilaian', colSpan: 3, styles: { halign: 'center' } },
         { content: 'Keterangan Kenaikan Jilid', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
-        { content: "Hasil Evaluasi Tahsin per Jilid Iqro'", rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: "Hasil Evaluasi Tahsin (Iqro' & Ujian Al-Qur'an)", rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
       ],
       [
-        { content: "Materi Pokok Iqro'", styles: { halign: 'center' } },
+        { content: "Materi Pokok (Iqro' & Al-Qur'an)", styles: { halign: 'center' } },
         { content: 'Angka', styles: { halign: 'center' } },
         { content: 'Huruf', styles: { halign: 'center' } },
       ],

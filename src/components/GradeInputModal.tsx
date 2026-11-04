@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { X, Save, Plus, Trash2, CheckCircle2, BookOpen, Sparkles, Award, Bookmark, Info, Check, Clock, AlertCircle, FileSpreadsheet, Calendar } from 'lucide-react';
-import { StudentReportData, TahfizSurahRecord, IqroJilid, IqroMaterialAspect, IqroStatus, TahsinGrade, IqroJilidRecord } from '../types';
+import { StudentReportData, TahfizSurahRecord, IqroJilid, IqroMaterialAspect, IqroStatus, TahsinGrade, IqroJilidRecord, AlQuranExamRecord } from '../types';
 import { QURAN_SURAHS, getPredicate, getPredicateColor } from '../data/quranData';
 import { IQRO_AMM_JILID_DATA, getDefaultAspectsForJilid, calculateIqroAverage, generateDefaultJilidHistory } from '../data/iqroData';
+import { generateAlQuranExamAutoEvaluation, getLetterScore } from '../data/alazharReportFormat';
 import { QuranSimakanModal } from './QuranSimakanModal';
 import { formatToIndonesianDate } from './IndonesianDatePicker';
 
@@ -66,6 +67,39 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
   });
 
   const [tahsinNotes, setTahsinNotes] = useState(reportData.tahsin.notes || '');
+
+  // Ujian Al-Qur'an State (Tajwid, Makhorijul Huruf, Kelancaran)
+  const [alQuranExamDraft, setAlQuranExamDraft] = useState<AlQuranExamRecord>(() => {
+    const existing = reportData.tahsin.alQuranExam;
+    const t = existing?.tajwidScore ?? (reportData.tahsin.ahkamutTajwid || 94);
+    const m = existing?.makhrajScore ?? (reportData.tahsin.makharijulHuruf || 93);
+    const k = existing?.kelancaranScore ?? (reportData.tahsin.fashahahTartil || 95);
+    const avg = Math.round((t + m + k) / 3);
+    const surah = existing?.surahUjian || "Juz 30 (Al-A'la s.d. An-Nas)";
+    const custom = existing?.customNotes || '';
+    const autoNotes = existing?.autoEvaluation || generateAlQuranExamAutoEvaluation({
+      tajwidScore: t,
+      makhrajScore: m,
+      kelancaranScore: k,
+      studentName: reportData.student?.name,
+      customNotes: custom,
+      surahUjian: surah,
+    });
+    return {
+      tajwidScore: t,
+      makhrajScore: m,
+      kelancaranScore: k,
+      averageScore: avg,
+      letterGrade: getLetterScore(avg),
+      predicate: avg >= 91 ? 'Mumtaz' : avg >= 81 ? 'Jayyid Jiddan' : avg >= 71 ? 'Jayyid' : 'Maqbul',
+      status: existing?.status || 'Lulus',
+      autoEvaluation: autoNotes,
+      customNotes: custom,
+      surahUjian: surah,
+      date: existing?.date || new Date().toISOString().split('T')[0],
+      examinerName: teacherName,
+    };
+  });
 
   const handleUpdateAspectScore = (key: string, newScore: number) => {
     const clamped = Math.max(0, Math.min(100, newScore));
@@ -211,6 +245,23 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
       },
     };
 
+    const alqAvg = Math.round((alQuranExamDraft.tajwidScore + alQuranExamDraft.makhrajScore + alQuranExamDraft.kelancaranScore) / 3);
+    const alqAuto = generateAlQuranExamAutoEvaluation({
+      tajwidScore: alQuranExamDraft.tajwidScore,
+      makhrajScore: alQuranExamDraft.makhrajScore,
+      kelancaranScore: alQuranExamDraft.kelancaranScore,
+      studentName: reportData.student.name,
+      customNotes: alQuranExamDraft.customNotes,
+      surahUjian: alQuranExamDraft.surahUjian,
+    });
+    const finalAlQuranExam: AlQuranExamRecord = {
+      ...alQuranExamDraft,
+      averageScore: alqAvg,
+      letterGrade: getLetterScore(alqAvg),
+      predicate: alqAvg >= 91 ? 'Mumtaz' : alqAvg >= 81 ? 'Jayyid Jiddan' : alqAvg >= 71 ? 'Jayyid' : 'Maqbul',
+      autoEvaluation: alqAuto,
+    };
+
     const updatedTahsin: TahsinGrade = {
       jilid: selectedJilid,
       halaman: Number(halaman),
@@ -222,11 +273,12 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
       notes: tahsinNotes || `Santri menempuh ${jilidMeta.title} (${jilidMeta.subtitle}). Status: ${jilidStatus}.`,
       lastUpdated: new Date().toISOString().split('T')[0],
       jilidHistory: updatedJilidHistory,
+      alQuranExam: finalAlQuranExam,
       // Compatibility fields:
-      makharijulHuruf: finalAspects[0]?.score || averageScore,
-      ahkamutTajwid: finalAspects[1]?.score || averageScore,
+      makharijulHuruf: alQuranExamDraft.makhrajScore || finalAspects[0]?.score || averageScore,
+      ahkamutTajwid: alQuranExamDraft.tajwidScore || finalAspects[1]?.score || averageScore,
       ahkamulWaqf: finalAspects[2]?.score || averageScore,
-      fashahahTartil: finalAspects[3]?.score || finalAspects[0]?.score || averageScore,
+      fashahahTartil: alQuranExamDraft.kelancaranScore || finalAspects[3]?.score || averageScore,
     };
 
     return {
@@ -816,6 +868,197 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                   placeholder={`Tuliskan catatan kemajuan membaca ${currentJilidMeta.title}, ketepatan tajwid, atau anjuran latihan di rumah...`}
                   className="w-full bg-white border border-slate-300 rounded-lg p-2.5 text-slate-900 text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
                 />
+              </div>
+
+              {/* Bagian Ujian Al-Qur'an (Tajwid, Makhorijul Huruf & Kelancaran dengan Kata-kata Otomatis) */}
+              <div className="border-2 border-emerald-300 bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-white rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200 pb-3">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold uppercase tracking-wider mb-1">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      Ujian Al-Qur'an (Pasca Iqro' / Khatam)
+                    </div>
+                    <h4 className="text-sm sm:text-base font-bold text-emerald-950">
+                      Penilaian Ujian Al-Qur'an & Kata-kata Evaluasi Otomatis
+                    </h4>
+                    <p className="text-[11px] text-emerald-800">
+                      Dievaluasi pada 3 pilar: <strong>Tajwid</strong>, <strong>Makhorijul Huruf</strong>, dan <strong>Kelancaran</strong>.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 self-start sm:self-auto bg-white border border-emerald-300 px-3 py-1.5 rounded-xl shadow-2xs">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Rata-rata Ujian:</span>
+                    <span className="text-base font-black text-emerald-900">
+                      {Math.round((alQuranExamDraft.tajwidScore + alQuranExamDraft.makhrajScore + alQuranExamDraft.kelancaranScore) / 3)}
+                    </span>
+                    <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      {getPredicate(Math.round((alQuranExamDraft.tajwidScore + alQuranExamDraft.makhrajScore + alQuranExamDraft.kelancaranScore) / 3))}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 3 Aspek Penilaian Ujian Al-Qur'an */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* 1. TAJWID */}
+                  <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-2 shadow-2xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 text-xs">1. Tajwid</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {getLetterScore(alQuranExamDraft.tajwidScore)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      Hukum nun/mim sukun, mad thobi'i/far'i, ghunnah, ikhfa', dan idgham.
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="range"
+                        min="50"
+                        max="100"
+                        value={alQuranExamDraft.tajwidScore}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, tajwidScore: Number(e.target.value) }))}
+                        className="flex-1 accent-emerald-700 cursor-pointer"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={alQuranExamDraft.tajwidScore}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, tajwidScore: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))}
+                        className="w-14 p-1 text-center font-bold text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. MAKHORIJUL HURUF */}
+                  <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-2 shadow-2xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 text-xs">2. Makhorijul Huruf</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {getLetterScore(alQuranExamDraft.makhrajScore)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      Artikulasi makhraj huruf hijaiyyah, sifat tebal-tipis, dan kemurnian vokal.
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="range"
+                        min="50"
+                        max="100"
+                        value={alQuranExamDraft.makhrajScore}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, makhrajScore: Number(e.target.value) }))}
+                        className="flex-1 accent-emerald-700 cursor-pointer"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={alQuranExamDraft.makhrajScore}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, makhrajScore: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))}
+                        className="w-14 p-1 text-center font-bold text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. KELANCARAN */}
+                  <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-2 shadow-2xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 text-xs">3. Kelancaran</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {getLetterScore(alQuranExamDraft.kelancaranScore)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      Kelancaran tilawah, tertib waqaf & ibtida', ketartilan, dan fashahah.
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="range"
+                        min="50"
+                        max="100"
+                        value={alQuranExamDraft.kelancaranScore}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, kelancaranScore: Number(e.target.value) }))}
+                        className="flex-1 accent-emerald-700 cursor-pointer"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={alQuranExamDraft.kelancaranScore}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, kelancaranScore: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))}
+                        className="w-14 p-1 text-center font-bold text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Status & Surah yang Diujikan */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 text-xs mb-1">
+                      Materi / Surah yang Diujikan:
+                    </label>
+                    <input
+                      type="text"
+                      value={alQuranExamDraft.surahUjian}
+                      onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, surahUjian: e.target.value }))}
+                      placeholder="e.g. Juz 30 (Al-A'la s.d. An-Nas) atau QS. Al-Baqarah: 1-20"
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 text-xs mb-1">
+                      Status Kelulusan Ujian Al-Qur'an:
+                    </label>
+                    <select
+                      value={alQuranExamDraft.status}
+                      onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, status: e.target.value as any }))}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs font-semibold"
+                    >
+                      <option value="Lulus">Lulus Ujian Al-Qur'an (Naik ke Tadarus Al-Qur'an)</option>
+                      <option value="Sedang Ditempuh">Sedang Ditempuh</option>
+                      <option value="Perlu Pembinaan">Perlu Pembinaan Intensif</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Live Preview Kata-kata Evaluasi Otomatis */}
+                <div className="p-3 bg-white border border-emerald-300 rounded-xl space-y-1.5 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Hasil Evaluasi Otomatis (Tercetak di Rapot):</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const regenerated = generateAlQuranExamAutoEvaluation({
+                          tajwidScore: alQuranExamDraft.tajwidScore,
+                          makhrajScore: alQuranExamDraft.makhrajScore,
+                          kelancaranScore: alQuranExamDraft.kelancaranScore,
+                          studentName: reportData.student.name,
+                          surahUjian: alQuranExamDraft.surahUjian,
+                        });
+                        setAlQuranExamDraft((prev) => ({ ...prev, customNotes: '', autoEvaluation: regenerated }));
+                      }}
+                      className="text-[10px] text-emerald-800 hover:underline font-bold cursor-pointer"
+                    >
+                      Segarkan Kata-kata Otomatis
+                    </button>
+                  </div>
+                  <p className="text-xs italic text-slate-800 font-serif leading-relaxed bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-200">
+                    "{generateAlQuranExamAutoEvaluation({
+                      tajwidScore: alQuranExamDraft.tajwidScore,
+                      makhrajScore: alQuranExamDraft.makhrajScore,
+                      kelancaranScore: alQuranExamDraft.kelancaranScore,
+                      studentName: reportData.student.name,
+                      customNotes: alQuranExamDraft.customNotes,
+                      surahUjian: alQuranExamDraft.surahUjian,
+                    })}"
+                  </p>
+                </div>
               </div>
 
               {/* Matriks Rekapitulasi Capaian Jilid 1 s.d. Jilid 6 (Dimasukkan ke Rapot) */}

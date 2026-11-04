@@ -398,6 +398,12 @@ export function createDefaultTahsinGrade(
   const meta = IQRO_AMM_JILID_DATA[jilid] || IQRO_AMM_JILID_DATA[6];
   const jilidHistory = generateDefaultJilidHistory(jilid, status, averageScore, halaman);
 
+  const tajwidScore = Math.min(96, baseScore + 2);
+  const makhrajScore = baseScore;
+  const kelancaranScore = Math.min(97, baseScore + 3);
+  const alqAvg = Math.round((tajwidScore + makhrajScore + kelancaranScore) / 3);
+  const alqPred = getPredicate(alqAvg);
+
   return {
     jilid,
     halaman,
@@ -409,10 +415,22 @@ export function createDefaultTahsinGrade(
     notes: notes || `Santri sedang menempuh ${meta.title} materi ${meta.subtitle}.`,
     lastUpdated: new Date().toISOString().split('T')[0],
     jilidHistory,
+    alQuranExam: {
+      tajwidScore,
+      makhrajScore,
+      kelancaranScore,
+      averageScore: alqAvg,
+      letterGrade: alqAvg >= 91 ? 'A' : alqAvg >= 81 ? 'B' : alqAvg >= 71 ? 'C' : 'D',
+      predicate: alqPred,
+      status: 'Lulus',
+      autoEvaluation: `Alhamdulillah, Ananda dinyatakan Lulus Ujian Al-Qur'an dengan predikat ${alqPred}. Makhorijul huruf sangat fasih dan presisi, hukum tajwid (mad, ghunnah, dan ikhfa') diterapkan secara sangat tepat dan konsisten, serta tilawah Al-Qur'an terbaca sangat lancar, tertib waqaf-ibtida', dan tartil.`,
+      surahUjian: "Juz 30 (Al-A'la s.d. An-Nas)",
+      date: new Date().toISOString().split('T')[0],
+    },
     // Backward compatibility mappings
-    makharijulHuruf: aspects[0]?.score || baseScore,
-    ahkamutTajwid: aspects[1]?.score || baseScore,
+    makharijulHuruf: makhrajScore,
+    ahkamutTajwid: tajwidScore,
     ahkamulWaqf: aspects[2]?.score || baseScore,
-    fashahahTartil: aspects[3]?.score || aspects[0]?.score || baseScore,
+    fashahahTartil: kelancaranScore,
   };
 }
