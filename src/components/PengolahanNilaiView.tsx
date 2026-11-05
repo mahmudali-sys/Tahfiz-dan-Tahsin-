@@ -25,12 +25,13 @@ import {
   AlertCircle,
   Plus
 } from 'lucide-react';
-import { Student, StudentReportData, SchoolSettings, Teacher, TahfizSurahRecord } from '../types';
+import { Student, StudentReportData, SchoolSettings, Teacher, TahfizSurahRecord, AlQuranExamRecord } from '../types';
 import { 
   IQRA_SECTIONS, 
   TAHFIZ_SPREADSHEET_SURAHS, 
   StudentIqraMatrixRow,
-  TahfizSpreadsheetSurah
+  TahfizSpreadsheetSurah,
+  ALQURAN_SPREADSHEET_SECTION
 } from '../data/spreadsheetCurriculum';
 import { RapotPreviewModal } from './RapotPreviewModal';
 import { GradeInputModal } from './GradeInputModal';
@@ -38,6 +39,7 @@ import { QuranSimakanModal } from './QuranSimakanModal';
 import { AttendanceAndHafalanModal, formatIndonesianDate } from './AttendanceAndHafalanModal';
 import { getTodayIso, getYesterdayIso } from './IndonesianDatePicker';
 import { getPredicate, getPredicateColor } from '../data/quranData';
+import { getAlQuranCapaianSuratAyat, generateAlQuranExamAutoEvaluation, getLetterScore } from '../data/alazharReportFormat';
 
 interface PengolahanNilaiViewProps {
   students: Student[];
@@ -279,6 +281,31 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     return initial;
   });
 
+  // Local editable state for Nilai Al-Qur'an Matrix & Capaian: studentId -> AlQuranMatrixItem
+  // Tajwid, Makhorijul Huruf, Kelancaran, Capaian Surat & Ayat
+  const [alQuranMatrixData, setAlQuranMatrixData] = useState<Record<string, {
+    tajwid: string;
+    makhraj: string;
+    kelancaran: string;
+    capaianSuratAyat: string;
+  }>>(() => {
+    const initial: Record<string, { tajwid: string; makhraj: string; kelancaran: string; capaianSuratAyat: string }> = {};
+    students.forEach((s) => {
+      const rep = reports[s.id];
+      const alq = rep?.tahsin?.alQuranExam;
+      const defaultCapaian = getAlQuranCapaianSuratAyat(s, rep?.tahsin, rep?.tahfizRecords);
+      initial[s.id] = {
+        tajwid: alq?.tajwidScore !== undefined ? String(alq.tajwidScore) : rep?.tahsin?.ahkamutTajwid ? String(rep.tahsin.ahkamutTajwid) : '94',
+        makhraj: alq?.makhrajScore !== undefined ? String(alq.makhrajScore) : rep?.tahsin?.makharijulHuruf ? String(rep.tahsin.makharijulHuruf) : '93',
+        kelancaran: alq?.kelancaranScore !== undefined ? String(alq.kelancaranScore) : rep?.tahsin?.fashahahTartil ? String(rep.tahsin.fashahahTartil) : '95',
+        capaianSuratAyat: alq?.surahUjian && !alq.surahUjian.includes("Al-A'la s.d. An-Nas") && (alq.surahUjian.includes(':') || alq.surahUjian.includes('QS.'))
+          ? alq.surahUjian
+          : defaultCapaian,
+      };
+    });
+    return initial;
+  });
+
   // Keep local matrix updated when reports prop updates externally
   useEffect(() => {
     setIqraMatrixData((prev) => {
@@ -312,7 +339,71 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       });
       return next;
     });
+
+    setAlQuranMatrixData((prev) => {
+      const next = { ...prev };
+      students.forEach((s) => {
+        if (!next[s.id]) {
+          const rep = reports[s.id];
+          const alq = rep?.tahsin?.alQuranExam;
+          const defaultCapaian = getAlQuranCapaianSuratAyat(s, rep?.tahsin, rep?.tahfizRecords);
+          next[s.id] = {
+            tajwid: alq?.tajwidScore !== undefined ? String(alq.tajwidScore) : rep?.tahsin?.ahkamutTajwid ? String(rep.tahsin.ahkamutTajwid) : '94',
+            makhraj: alq?.makhrajScore !== undefined ? String(alq.makhrajScore) : rep?.tahsin?.makharijulHuruf ? String(rep.tahsin.makharijulHuruf) : '93',
+            kelancaran: alq?.kelancaranScore !== undefined ? String(alq.kelancaranScore) : rep?.tahsin?.fashahahTartil ? String(rep.tahsin.fashahahTartil) : '95',
+            capaianSuratAyat: alq?.surahUjian || defaultCapaian,
+          };
+        }
+      });
+      return next;
+    });
   }, [reports, students]);
+
+  // Handlers for Al-Qur'an Matrix editing
+  const handleAlQuranCellChange = (
+    studentId: string,
+    field: 'tajwid' | 'makhraj' | 'kelancaran' | 'capaianSuratAyat',
+    value: string
+  ) => {
+    setAlQuranMatrixData((prev) => ({
+      ...prev,
+      [studentId]: {
+        ...(prev[studentId] || {
+          tajwid: '94',
+          makhraj: '93',
+          kelancaran: '95',
+          capaianSuratAyat: "QS. An-Naba': 1 - 40",
+        }),
+        [field]: value,
+      },
+    }));
+  };
+
+  // Helper calculations for Al-Qur'an stats
+  const getAlQuranStats = (studentId: string) => {
+    const data = alQuranMatrixData[studentId];
+    if (!data) return { rerata: '-', predikat: '-', capaian: '-' };
+
+    const t = parseFloat(data.tajwid);
+    const m = parseFloat(data.makhraj);
+    const k = parseFloat(data.kelancaran);
+
+    const validScores = [t, m, k].filter((val) => !isNaN(val) && val > 0);
+    if (validScores.length === 0) {
+      return {
+        rerata: '-',
+        predikat: '-',
+        capaian: data.capaianSuratAyat || '-',
+      };
+    }
+
+    const avg = Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length);
+    return {
+      rerata: String(avg),
+      predikat: getPredicate(avg),
+      capaian: data.capaianSuratAyat || '-',
+    };
+  };
 
   // Handlers for Nilai Iqra Matrix editing
   const handleIqraCellChange = (studentId: string, aspectId: string, value: string) => {
@@ -484,6 +575,39 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       const targetCount = student.targetSurahCount || 37;
       const completionPct = Math.min(100, Math.round((uniqueLulus.length / targetCount) * 100));
 
+      // 3. Sync Al-Qur'an Exam and Capaian Surat & Ayat
+      const alqData = alQuranMatrixData[student.id];
+      const tScore = Math.min(100, Math.max(0, parseInt(alqData?.tajwid || '94', 10) || 94));
+      const mScore = Math.min(100, Math.max(0, parseInt(alqData?.makhraj || '93', 10) || 93));
+      const kScore = Math.min(100, Math.max(0, parseInt(alqData?.kelancaran || '95', 10) || 95));
+      const alqAvg = Math.round((tScore + mScore + kScore) / 3);
+      const alqPred = getPredicate(alqAvg);
+      const capaianText = alqData?.capaianSuratAyat?.trim() || getAlQuranCapaianSuratAyat(student, currentReport.tahsin, currentReport.tahfizRecords);
+
+      const autoEvaluation = generateAlQuranExamAutoEvaluation({
+        tajwidScore: tScore,
+        makhrajScore: mScore,
+        kelancaranScore: kScore,
+        studentName: student.name,
+        customNotes: currentReport.tahsin.alQuranExam?.customNotes,
+        surahUjian: capaianText,
+      });
+
+      const updatedAlQuranExam: AlQuranExamRecord = {
+        ...(currentReport.tahsin.alQuranExam || {}),
+        tajwidScore: tScore,
+        makhrajScore: mScore,
+        kelancaranScore: kScore,
+        averageScore: alqAvg,
+        letterGrade: getLetterScore(alqAvg),
+        predicate: alqPred,
+        status: 'Lulus',
+        surahUjian: capaianText,
+        autoEvaluation,
+        date: currentReport.tahsin.alQuranExam?.date || new Date().toISOString().split('T')[0],
+        examinerName: currentTeacher?.name || currentReport.tahsin.alQuranExam?.examinerName || 'Andi Krisdianto, S.Pd.I',
+      };
+
       const updatedReport: StudentReportData = {
         ...currentReport,
         tahsin: {
@@ -492,6 +616,10 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           averageScore: newTahsinAvg,
           overallPredicate: getPredicate(newTahsinAvg),
           lastUpdated: new Date().toISOString().split('T')[0],
+          alQuranExam: updatedAlQuranExam,
+          makharijulHuruf: mScore,
+          ahkamutTajwid: tScore,
+          fashahahTartil: kScore,
         },
         tahfizRecords: updatedTahfizRecords,
         summaryHafalan: {
@@ -529,6 +657,20 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             }
           });
         });
+      });
+      return next;
+    });
+
+    setAlQuranMatrixData((prev) => {
+      const next = { ...prev };
+      filteredStudents.forEach((student) => {
+        const cur = next[student.id] || { tajwid: '94', makhraj: '93', kelancaran: '95', capaianSuratAyat: "QS. An-Naba': 1 - 40" };
+        next[student.id] = {
+          tajwid: cur.tajwid && cur.tajwid !== '-' ? cur.tajwid : '92',
+          makhraj: cur.makhraj && cur.makhraj !== '-' ? cur.makhraj : '91',
+          kelancaran: cur.kelancaran && cur.kelancaran !== '-' ? cur.kelancaran : '93',
+          capaianSuratAyat: cur.capaianSuratAyat || getAlQuranCapaianSuratAyat(student, reports[student.id]?.tahsin, reports[student.id]?.tahfizRecords),
+        };
       });
       return next;
     });
@@ -601,6 +743,13 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         headers.push(`${sec.label} - Rerata`);
         headers.push(`${sec.label} - Status`);
       });
+      // Al-Qur'an Exam and Capaian columns
+      headers.push("Al-Qur'an - Tajwid");
+      headers.push("Al-Qur'an - Makhorijul Huruf");
+      headers.push("Al-Qur'an - Kelancaran");
+      headers.push("Al-Qur'an - Rerata");
+      headers.push("Al-Qur'an - Predikat");
+      headers.push("Al-Qur'an - Capaian Surat & Ayat");
       headers.push('Rata-Rata Total');
       csvContent += headers.map((h) => `"${h}"`).join(',') + '\n';
 
@@ -616,6 +765,14 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           row.push(stats.rerata);
           row.push(iqraStatusData[std.id]?.[sec.jilid] || stats.recommendedStatus);
         });
+        const alqStats = getAlQuranStats(std.id);
+        const alqItem = alQuranMatrixData[std.id];
+        row.push(alqItem?.tajwid || '-');
+        row.push(alqItem?.makhraj || '-');
+        row.push(alqItem?.kelancaran || '-');
+        row.push(alqStats.rerata);
+        row.push(alqStats.predikat);
+        row.push(alqStats.capaian);
         row.push(getOverallIqraAverage(std.id));
         csvContent += row.map((r) => `"${r}"`).join(',') + '\n';
       });
@@ -623,7 +780,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       const encodedUri = encodeURI(csvContent);
       const link = document.createElement('a');
       link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `Nilai_Iqra_${selectedClass}_SMPIA9.csv`);
+      link.setAttribute('download', `Nilai_Iqra_AlQuran_${selectedClass}_SMPIA9.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -825,7 +982,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             </span>
           </button>
 
-          {/* Sheet 1: Nilai Iqra */}
+          {/* Sheet 1: Nilai Iqra' & Al-Qur'an */}
           <button
             type="button"
             onClick={() => setActiveSheet('iqra')}
@@ -836,9 +993,9 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             }`}
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Nilai Iqra</span>
+            <span>Nilai Iqra' & Al-Qur'an</span>
             <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800">
-              Iqro 3 s/d 6
+              Iqro 3–6 & Al-Qur'an
             </span>
           </button>
 
@@ -1186,12 +1343,12 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                           </div>
                         </td>
 
-                        {/* Tahsin / Iqra */}
+                        {/* Tahsin / Iqra & Al-Qur'an */}
                         <td className="py-3 px-3 text-center">
                           <div className="font-semibold text-slate-800 text-[11px]">
                             {rep?.tahsin?.levelBook || `Iqro' Jilid ${rep?.tahsin?.jilid || 6}`}
                           </div>
-                          <div className="flex items-center justify-center gap-1 mt-1">
+                          <div className="flex items-center justify-center gap-1 mt-0.5">
                             <span className="font-mono font-bold text-xs text-slate-900">{tahsinAvg}</span>
                             <span
                               className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${getPredicateColor(
@@ -1201,6 +1358,22 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                               {rep?.tahsin?.overallPredicate || getPredicate(tahsinAvg)}
                             </span>
                           </div>
+                          {/* Al-Qur'an Exam & Capaian Surat */}
+                          {(() => {
+                            const alqStats = getAlQuranStats(student.id);
+                            return (
+                              <div className="mt-1 pt-1 border-t border-slate-200/80 text-[10px]">
+                                <div className="text-teal-800 font-bold flex items-center justify-center gap-1">
+                                  <span>Al-Qur'an:</span>
+                                  <span className="font-mono text-emerald-800">{alqStats.rerata !== '-' ? alqStats.rerata : (rep?.tahsin?.alQuranExam?.averageScore || 94)}</span>
+                                  <span className="text-[9px] px-1 py-0.2 rounded bg-teal-50 border border-teal-200 text-teal-800 font-semibold">{alqStats.predikat !== '-' ? alqStats.predikat : 'Mumtaz'}</span>
+                                </div>
+                                <div className="text-slate-600 font-medium text-[9px] truncate max-w-[150px] mx-auto mt-0.5" title={alqStats.capaian}>
+                                  {alqStats.capaian}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         {/* Setoran Tahfiz Terakhir & Tanggal (Klik Kolom untuk Form) */}
@@ -1308,7 +1481,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           <div className="overflow-x-auto max-h-[75vh]">
             <table className="w-full border-collapse text-[11px] text-slate-800 select-none">
               <thead className="sticky top-0 bg-slate-100 z-20 shadow-xs border-b border-black">
-                {/* Header Row 1: Jilid Group Banners */}
+                {/* Header Row 1: Jilid Group Banners & Al-Qur'an */}
                 <tr className="bg-slate-200/90 text-center font-bold text-slate-900">
                   <th colSpan={5} className="border border-slate-300 py-1.5 px-2 bg-slate-300/80">
                     IDENTITAS SANTRI
@@ -1322,6 +1495,13 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                       {sec.label}
                     </th>
                   ))}
+                  {/* AL-QUR'AN (UJIAN TILAWAH & CAPAIAN) */}
+                  <th
+                    colSpan={6}
+                    className="border border-teal-600 py-1.5 px-2 bg-teal-800 text-white tracking-wide uppercase font-extrabold"
+                  >
+                    AL-QUR'AN (UJIAN TILAWAH & CAPAIAN)
+                  </th>
                   <th rowSpan={2} className="border border-slate-400 py-2 px-3 bg-emerald-900 text-white font-bold text-center">
                     Rata-Rata
                   </th>
@@ -1358,6 +1538,38 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                       </th>
                     </React.Fragment>
                   ))}
+
+                  {/* Aspects for Al-Qur'an (Tajwid, Makhorijul Huruf, Kelancaran, Rerata, Predikat, Capaian) */}
+                  <th
+                    className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
+                    title="Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)"
+                  >
+                    Tajwid
+                  </th>
+                  <th
+                    className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
+                    title="Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)"
+                  >
+                    Makhraj
+                  </th>
+                  <th
+                    className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
+                    title="Kelancaran (Kelancaran Tilawah, Waqaf & Ibtida')"
+                  >
+                    Kelancaran
+                  </th>
+                  <th className="border border-teal-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
+                    Rerata
+                  </th>
+                  <th className="border border-teal-300 py-2 px-1.5 w-16 bg-emerald-50 text-emerald-950 font-bold">
+                    Predikat
+                  </th>
+                  <th
+                    className="border border-teal-300 py-2 px-2 min-w-[175px] bg-teal-100/70 text-teal-950 font-extrabold"
+                    title="Capaian Surat & Ayat untuk dicetak otomatis di kolom keterangan rapot"
+                  >
+                    Capaian Surat & Ayat
+                  </th>
                 </tr>
               </thead>
 
@@ -1470,6 +1682,82 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                           </React.Fragment>
                         );
                       })}
+
+                      {/* Al-Qur'an Cells & Capaian (Tajwid, Makhraj, Kelancaran, Rerata, Predikat, Capaian) */}
+                      {(() => {
+                        const alq = alQuranMatrixData[student.id] || {
+                          tajwid: '94',
+                          makhraj: '93',
+                          kelancaran: '95',
+                          capaianSuratAyat: "QS. An-Naba': 1 - 40",
+                        };
+                        const stats = getAlQuranStats(student.id);
+
+                        return (
+                          <React.Fragment key={`alq-${student.id}`}>
+                            {/* Tajwid */}
+                            <td className="border border-teal-300 p-0 text-center bg-white">
+                              <input
+                                type="text"
+                                value={alq.tajwid}
+                                onChange={(e) => handleAlQuranCellChange(student.id, 'tajwid', e.target.value)}
+                                className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono text-[11px] text-slate-900 focus:bg-white"
+                                title="Nilai Tajwid Al-Qur'an (0-100)"
+                              />
+                            </td>
+
+                            {/* Makhraj */}
+                            <td className="border border-teal-300 p-0 text-center bg-white">
+                              <input
+                                type="text"
+                                value={alq.makhraj}
+                                onChange={(e) => handleAlQuranCellChange(student.id, 'makhraj', e.target.value)}
+                                className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono text-[11px] text-slate-900 focus:bg-white"
+                                title="Nilai Makhorijul Huruf Al-Qur'an (0-100)"
+                              />
+                            </td>
+
+                            {/* Kelancaran */}
+                            <td className="border border-teal-300 p-0 text-center bg-white">
+                              <input
+                                type="text"
+                                value={alq.kelancaran}
+                                onChange={(e) => handleAlQuranCellChange(student.id, 'kelancaran', e.target.value)}
+                                className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono text-[11px] text-slate-900 focus:bg-white"
+                                title="Nilai Kelancaran Al-Qur'an (0-100)"
+                              />
+                            </td>
+
+                            {/* Rerata Al-Qur'an */}
+                            <td className="border border-teal-300 py-1.5 px-1 text-center font-bold bg-amber-50/60 text-slate-900">
+                              {stats.rerata}
+                            </td>
+
+                            {/* Predikat */}
+                            <td className="border border-teal-300 py-1.5 px-1 text-center font-bold bg-emerald-50/50">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${getPredicateColor(
+                                  stats.predikat as any
+                                )}`}
+                              >
+                                {stats.predikat}
+                              </span>
+                            </td>
+
+                            {/* Capaian Surat & Ayat (Editable with Auto-Capaian Default) */}
+                            <td className="border border-teal-300 p-0 bg-teal-50/40 text-center font-sans text-[10px]">
+                              <input
+                                type="text"
+                                value={alq.capaianSuratAyat}
+                                onChange={(e) => handleAlQuranCellChange(student.id, 'capaianSuratAyat', e.target.value)}
+                                placeholder="QS. Surat: Ayat..."
+                                className="w-full h-8 px-2 text-center font-bold text-teal-950 border-0 focus:ring-2 focus:ring-teal-500 bg-transparent focus:bg-white truncate"
+                                title="Capaian Surat & Ayat yang otomatis masuk ke kolom keterangan kenaikan jilid rapot"
+                              />
+                            </td>
+                          </React.Fragment>
+                        );
+                      })()}
 
                       {/* Rata-Rata Total */}
                       <td className="border border-slate-300 py-1.5 px-2 text-center font-bold font-mono text-emerald-950 bg-emerald-50/60">

@@ -28,6 +28,7 @@ import { SertifikatTahfizModal } from './SertifikatTahfizModal';
 import { formatToIndonesianDate, getTodayIso, toIsoDate } from './IndonesianDatePicker';
 import { TahfizSurahRecord } from '../types';
 import { SMPIA9_VALID_CLASSES } from '../utils/studentImporter';
+import { getAlQuranCapaianSuratAyat } from '../data/alazharReportFormat';
 
 interface TeacherDashboardProps {
   currentTeacher: Teacher;
@@ -437,16 +438,38 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       </div>
                     </td>
 
-                    {/* Rata-rata Tahsin */}
+                    {/* Rata-rata Tahsin & Al-Qur'an */}
                     <td className="py-3 px-4 text-center">
-                      <span className="font-bold text-sm text-slate-900">
-                        {avgTahsin}
-                      </span>
-                      <div className="mt-0.5">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getPredicateColor(getPredicate(avgTahsin))}`}>
+                      <div className="font-semibold text-xs text-slate-800">
+                        {report.tahsin.levelBook || `Iqro' Jilid ${report.tahsin.jilid || 6}`}
+                      </div>
+                      <div className="flex items-center justify-center gap-1 mt-0.5">
+                        <span className="font-bold text-sm text-slate-900">
+                          {avgTahsin}
+                        </span>
+                        <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${getPredicateColor(getPredicate(avgTahsin))}`}>
                           {getPredicate(avgTahsin)}
                         </span>
                       </div>
+                      {/* Al-Qur'an Exam Score & Capaian */}
+                      {(() => {
+                        const alq = report.tahsin.alQuranExam;
+                        const alqAvg = alq?.averageScore || 94;
+                        const alqPred = alq?.predicate || getPredicate(alqAvg);
+                        const capaian = alq?.surahUjian || getAlQuranCapaianSuratAyat(student, report.tahsin, report.tahfizRecords);
+                        return (
+                          <div className="mt-1 pt-1 border-t border-slate-100 text-[10px]">
+                            <div className="text-teal-800 font-bold flex items-center justify-center gap-1">
+                              <span>Al-Qur'an:</span>
+                              <span className="font-mono text-emerald-800">{alqAvg}</span>
+                              <span className="text-[9px] px-1 py-0.2 rounded bg-teal-50 border border-teal-200 text-teal-800 font-semibold">{alqPred}</span>
+                            </div>
+                            <div className="text-slate-600 font-medium text-[9px] truncate max-w-[150px] mx-auto mt-0.5" title={capaian}>
+                              {capaian}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* Setoran Tahfiz & Tanggal (Klik Kolom untuk Form) */}

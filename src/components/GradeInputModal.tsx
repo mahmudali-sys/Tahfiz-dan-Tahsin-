@@ -680,25 +680,40 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                     </p>
                   </div>
 
-                  {/* Nilai Rata-rata Live Badge */}
-                  <div className="bg-white/10 backdrop-blur-xs rounded-xl px-4 py-2 border border-white/20 text-center sm:text-right shrink-0">
-                    <span className="text-[10px] text-emerald-200 block uppercase font-bold">Rata-rata Tahsin</span>
-                    <div className="text-2xl font-black text-white leading-tight">
-                      {currentTahsinAvg}
-                      <span className="ml-2 text-xs font-semibold px-2 py-0.5 bg-emerald-500/40 text-emerald-100 rounded-full border border-emerald-400/40">
-                        {currentTahsinPred}
+                  {/* Nilai Rata-rata Live Badges */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="bg-white/10 backdrop-blur-xs rounded-xl px-3.5 py-1.5 border border-white/20 text-center sm:text-right">
+                      <span className="text-[9px] text-emerald-200 block uppercase font-bold">Rata-rata Tahsin</span>
+                      <div className="text-xl font-black text-white leading-tight">
+                        {currentTahsinAvg}
+                        <span className="ml-1.5 text-[11px] font-semibold px-2 py-0.5 bg-emerald-500/40 text-emerald-100 rounded-full border border-emerald-400/40">
+                          {currentTahsinPred}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="bg-teal-950/70 backdrop-blur-xs rounded-xl px-3.5 py-1.5 border border-teal-400/30 text-center sm:text-right">
+                      <span className="text-[9px] text-teal-300 block uppercase font-bold">Ujian Al-Qur'an</span>
+                      <div className="text-xl font-black text-amber-300 leading-tight">
+                        {Math.round((alQuranExamDraft.tajwidScore + alQuranExamDraft.makhrajScore + alQuranExamDraft.kelancaranScore) / 3)}
+                        <span className="ml-1.5 text-[11px] font-bold px-2 py-0.5 bg-teal-500/40 text-teal-100 rounded-full border border-teal-300/40">
+                          {getPredicate(Math.round((alQuranExamDraft.tajwidScore + alQuranExamDraft.makhrajScore + alQuranExamDraft.kelancaranScore) / 3))}
+                        </span>
+                      </div>
+                      <span className="block text-[9px] text-teal-200 truncate max-w-[130px] font-mono mt-0.5" title={alQuranExamDraft.surahUjian}>
+                        {alQuranExamDraft.surahUjian}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Segmented Jilid Selector (Jilid 1 to 6) */}
+                {/* Segmented Jilid & Al-Qur'an Selector */}
                 <div className="mt-4 pt-3.5 border-t border-emerald-700/50">
                   <div className="text-[11px] font-bold text-emerald-100 mb-2 flex items-center justify-between">
-                    <span>PILIH TINGKAT JILID SANTRI:</span>
-                    <span className="text-emerald-300 font-normal">Klik untuk mengganti materi penilaian</span>
+                    <span>PILIH TINGKAT JILID & MATERI PENILAIAN SANTRI:</span>
+                    <span className="text-emerald-300 font-normal">Iqro' 1 s/d 6 & Ujian Al-Qur'an</span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
                     {([1, 2, 3, 4, 5, 6] as IqroJilid[]).map((jNum) => {
                       const isSelected = selectedJilid === jNum;
                       const jMeta = IQRO_AMM_JILID_DATA[jNum];
@@ -707,7 +722,7 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                           key={jNum}
                           type="button"
                           onClick={() => handleSelectJilid(jNum)}
-                          className={`p-2.5 rounded-xl text-left transition-all cursor-pointer border ${
+                          className={`p-2 rounded-xl text-left transition-all cursor-pointer border ${
                             isSelected
                               ? 'bg-white text-emerald-950 font-bold shadow-md border-white ring-2 ring-emerald-400'
                               : 'bg-emerald-950/40 hover:bg-emerald-800/60 text-emerald-100 border-emerald-700/40'
@@ -717,17 +732,36 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                             <span className="text-xs font-extrabold">{jMeta.title}</span>
                             {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />}
                           </div>
-                          <span className={`block text-[10px] mt-0.5 truncate ${isSelected ? 'text-emerald-800 font-medium' : 'text-emerald-300'}`}>
+                          <span className={`block text-[9px] mt-0.5 truncate ${isSelected ? 'text-emerald-800 font-medium' : 'text-emerald-300'}`}>
                             {jNum === 1 && 'Huruf Fathah'}
-                            {jNum === 2 && 'Huruf Sambung & Mad'}
-                            {jNum === 3 && 'Kasrah & Dhammah'}
+                            {jNum === 2 && 'Sambung & Mad'}
+                            {jNum === 3 && 'Kasrah-Dhammah'}
                             {jNum === 4 && 'Tanwin & Sukun'}
-                            {jNum === 5 && 'Tasydid & Ghunnah'}
-                            {jNum === 6 && 'Tajwid & Al-Qur\'an'}
+                            {jNum === 5 && 'Tasydid-Ghunnah'}
+                            {jNum === 6 && 'Tajwid Iqro'}
                           </span>
                         </button>
                       );
                     })}
+
+                    {/* Dedicated Al-Qur'an Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.getElementById('al-quran-exam-section');
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="p-2 rounded-xl text-left transition-all cursor-pointer border bg-gradient-to-br from-teal-900 to-emerald-950 hover:from-teal-800 hover:to-emerald-900 text-teal-100 border-teal-400/60 hover:border-teal-300 shadow-sm"
+                      title="Klik untuk langsung menuju Penilaian Ujian Al-Qur'an & Capaian Surat & Ayat"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-amber-300">Al-Qur'an</span>
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      </div>
+                      <span className="block text-[9px] mt-0.5 truncate text-teal-200 font-medium">
+                        Ujian & Capaian
+                      </span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -875,7 +909,7 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
               </div>
 
               {/* Bagian Ujian Al-Qur'an (Tajwid, Makhorijul Huruf & Kelancaran dengan Kata-kata Otomatis) */}
-              <div className="border-2 border-emerald-300 bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-white rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+              <div id="al-quran-exam-section" className="border-2 border-emerald-300 bg-gradient-to-br from-emerald-50/70 via-teal-50/40 to-white rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200 pb-3">
                   <div>
                     <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold uppercase tracking-wider mb-1">

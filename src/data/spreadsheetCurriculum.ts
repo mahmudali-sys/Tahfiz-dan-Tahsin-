@@ -70,6 +70,20 @@ export const IQRA_SECTIONS: IqraJilidSection[] = [
   },
 ];
 
+export interface AlQuranSpreadsheetSection {
+  label: string;
+  aspects: { id: string; name: string; shortName: string }[];
+}
+
+export const ALQURAN_SPREADSHEET_SECTION: AlQuranSpreadsheetSection = {
+  label: "Al-Qur'an",
+  aspects: [
+    { id: 'alq_tajwid', name: 'Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)', shortName: 'Tajwid' },
+    { id: 'alq_makhraj', name: 'Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)', shortName: 'Makhraj' },
+    { id: 'alq_kelancaran', name: 'Kelancaran (Kelancaran Tilawah, Waqaf & Ibtida\')', shortName: 'Kelancaran' },
+  ],
+};
+
 export interface TahfizSpreadsheetSurah {
   surahNumber: number;
   name: string;
