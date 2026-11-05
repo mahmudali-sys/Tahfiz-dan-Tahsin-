@@ -455,12 +455,12 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="Surat Pilihan Lain">
+                      <optgroup label="Juz 1 s.d. 25 (Surat 1 - 45: Al-Fatihah s.d. Al-Jatsiyah)">
                         {QURAN_SURAHS.filter(
                           (s) => ![30, 29, 28, 27, 26].includes(s.juz)
                         ).map((s) => (
                           <option key={s.number} value={s.number}>
-                            No {s.number}. {s.name} ({s.arabic}) - Juz {s.juz}
+                            No {s.number}. {s.name} ({s.arabic}) - Juz {s.juz} ({s.totalAyat} ayat)
                           </option>
                         ))}
                       </optgroup>
@@ -1049,13 +1049,68 @@ export const GradeInputModal: React.FC<GradeInputModalProps> = ({
                         Otomatiskan Capaian Anak
                       </button>
                     </div>
-                    <input
-                      type="text"
-                      value={alQuranExamDraft.surahUjian}
-                      onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, surahUjian: e.target.value }))}
-                      placeholder="e.g. QS. An-Naba': 1 - 40"
-                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs font-semibold"
-                    />
+                    <div className="space-y-1.5">
+                      <select
+                        onChange={(e) => {
+                          const sNum = Number(e.target.value);
+                          const sMeta = QURAN_SURAHS.find((s) => s.number === sNum);
+                          if (sMeta) {
+                            setAlQuranExamDraft((prev) => ({
+                              ...prev,
+                              surahUjian: `QS. ${sMeta.name}: 1 - ${sMeta.totalAyat}`,
+                            }));
+                          }
+                        }}
+                        value=""
+                        className="bg-teal-50 border border-teal-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-teal-950 cursor-pointer shadow-2xs w-full"
+                        title="Pilih langsung dari 114 Surat Al-Qur'an"
+                      >
+                        <option value="" disabled>-- Pilih Cepat dari 114 Surat Al-Qur'an --</option>
+                        <optgroup label="Target Kelas 7 (Juz 30)">
+                          {QURAN_SURAHS.filter((s) => s.juz === 30).map((s) => (
+                            <option key={s.number} value={s.number}>
+                              No {s.number}. QS. {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz 30)
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Target Kelas 8 (Juz 29)">
+                          {QURAN_SURAHS.filter((s) => s.juz === 29).map((s) => (
+                            <option key={s.number} value={s.number}>
+                              No {s.number}. QS. {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz 29)
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Target Kelas 9 (Juz 28)">
+                          {QURAN_SURAHS.filter((s) => s.juz === 28).map((s) => (
+                            <option key={s.number} value={s.number}>
+                              No {s.number}. QS. {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz 28)
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Juz 26 & 27 (Surat 46 - 57)">
+                          {QURAN_SURAHS.filter((s) => s.juz === 26 || s.juz === 27).map((s) => (
+                            <option key={s.number} value={s.number}>
+                              No {s.number}. QS. {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz {s.juz})
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Juz 1 s.d. 25 (Surat 1 - 45)">
+                          {QURAN_SURAHS.filter((s) => s.juz < 26).map((s) => (
+                            <option key={s.number} value={s.number}>
+                              No {s.number}. QS. {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz {s.juz})
+                            </option>
+                          ))}
+                        </optgroup>
+                      </select>
+                      <input
+                        type="text"
+                        value={alQuranExamDraft.surahUjian}
+                        onChange={(e) => setAlQuranExamDraft((prev) => ({ ...prev, surahUjian: e.target.value }))}
+                        placeholder="e.g. QS. An-Naba': 1 - 40"
+                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 text-xs font-semibold"
+                        title="Teks capaian surat & ayat yang tercetak di rapot (dapat disesuaikan ayatnya)"
+                      />
+                    </div>
                   </div>
 
                   <div>

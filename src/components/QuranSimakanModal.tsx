@@ -676,10 +676,10 @@ export const QuranSimakanModal: React.FC<QuranSimakanModalProps> = ({
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Surat Lainnya (Juz 1 - 27)">
+                <optgroup label="Surat Pilihan Lainnya (Juz 1 - 27)">
                   {QURAN_SURAHS.filter((s) => s.juz < 28).map((s) => (
                     <option key={s.number} value={s.number}>
-                      {s.number}. {s.name} (Juz {s.juz})
+                      {s.number}. {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz {s.juz})
                     </option>
                   ))}
                 </optgroup>

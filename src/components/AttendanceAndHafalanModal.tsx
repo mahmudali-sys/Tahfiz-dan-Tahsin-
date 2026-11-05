@@ -617,7 +617,7 @@ export const AttendanceAndHafalanModal: React.FC<AttendanceAndHafalanModalProps>
                       <optgroup label="Surat Pilihan Lainnya (Juz 1 - 27)">
                         {QURAN_SURAHS.filter((s) => s.juz < 28).map((s) => (
                           <option key={s.number} value={s.number}>
-                            {s.number}. Surat {s.name} ({s.arabic}) - Juz {s.juz}
+                            {s.number}. Surat {s.name} ({s.arabic}) - {s.totalAyat} Ayat (Juz {s.juz})
                           </option>
                         ))}
                       </optgroup>

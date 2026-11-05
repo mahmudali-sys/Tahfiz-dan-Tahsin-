@@ -23,7 +23,8 @@ import {
   Edit3,
   Award,
   AlertCircle,
-  Plus
+  Plus,
+  Upload
 } from 'lucide-react';
 import { Student, StudentReportData, SchoolSettings, Teacher, TahfizSurahRecord, AlQuranExamRecord } from '../types';
 import { 
@@ -37,9 +38,11 @@ import { RapotPreviewModal } from './RapotPreviewModal';
 import { GradeInputModal } from './GradeInputModal';
 import { QuranSimakanModal } from './QuranSimakanModal';
 import { AttendanceAndHafalanModal, formatIndonesianDate } from './AttendanceAndHafalanModal';
+import { ImportNilaiExcelModal } from './ImportNilaiExcelModal';
 import { getTodayIso, getYesterdayIso } from './IndonesianDatePicker';
-import { getPredicate, getPredicateColor } from '../data/quranData';
+import { getPredicate, getPredicateColor, QURAN_SURAHS } from '../data/quranData';
 import { getAlQuranCapaianSuratAyat, generateAlQuranExamAutoEvaluation, getLetterScore } from '../data/alazharReportFormat';
+import { exportPengolahanNilaiToExcel, ParsedStudentGradeRow } from '../utils/gradeExcelManager';
 
 interface PengolahanNilaiViewProps {
   students: Student[];
@@ -78,6 +81,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   const [selectedStudentForGrading, setSelectedStudentForGrading] = useState<StudentReportData | null>(null);
   const [simakanStudent, setSimakanStudent] = useState<Student | null>(null);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
 
   // Tanggal Presensi & Modal Setoran Halaqah
   const [attendanceDate, setAttendanceDate] = useState<string>(() => getTodayIso());
@@ -676,6 +680,210 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     });
   };
 
+  // Export all pengolahan nilai sheets to real Microsoft Excel (.xlsx) file
+  const handleExportExcel = () => {
+    try {
+      exportPengolahanNilaiToExcel({
+        students: filteredStudents,
+        reports,
+        iqraMatrixData,
+        iqraStatusData,
+        alQuranMatrixData,
+        tahfizMatrixData,
+        selectedClass,
+        settings,
+        attendanceData,
+        attendanceNotes,
+      });
+      setSaveSuccessMsg(`File Excel (.xlsx) pengolahan nilai kelas ${selectedClass} berhasil diunduh!`);
+      setTimeout(() => setSaveSuccessMsg(null), 3500);
+    } catch (err: any) {
+      alert(`Gagal mengekspor file Excel: ${err?.message || 'Error tidak diketahui'}`);
+    }
+  };
+
+  // Apply grades imported from Excel file
+  const handleApplyImportedGrades = (parsedRows: ParsedStudentGradeRow[]) => {
+    const updatedBatch: Record<string, StudentReportData> = {};
+
+    // 1. Update local matrix state
+    setIqraMatrixData((prev) => {
+      const next = { ...prev };
+      parsedRows.forEach((row) => {
+        if (!row.studentId) return;
+        if (!next[row.studentId]) next[row.studentId] = {};
+        Object.entries(row.iqraAspects).forEach(([aspId, score]) => {
+          if (score && score !== '-') {
+            next[row.studentId][aspId] = score;
+          }
+        });
+      });
+      return next;
+    });
+
+    setIqraStatusData((prev) => {
+      const next = { ...prev };
+      parsedRows.forEach((row) => {
+        if (!row.studentId) return;
+        if (!next[row.studentId]) next[row.studentId] = {};
+        Object.entries(row.iqraStatus).forEach(([jNum, st]) => {
+          if (st) next[row.studentId][Number(jNum)] = st;
+        });
+      });
+      return next;
+    });
+
+    setAlQuranMatrixData((prev) => {
+      const next = { ...prev };
+      parsedRows.forEach((row) => {
+        if (!row.studentId) return;
+        const cur = next[row.studentId] || {
+          tajwid: '94',
+          makhraj: '93',
+          kelancaran: '95',
+          capaianSuratAyat: "QS. An-Naba': 1 - 40",
+        };
+        next[row.studentId] = {
+          tajwid: row.alQuran.tajwid !== undefined ? String(row.alQuran.tajwid) : cur.tajwid,
+          makhraj: row.alQuran.makhraj !== undefined ? String(row.alQuran.makhraj) : cur.makhraj,
+          kelancaran: row.alQuran.kelancaran !== undefined ? String(row.alQuran.kelancaran) : cur.kelancaran,
+          capaianSuratAyat: row.alQuran.capaianSuratAyat || cur.capaianSuratAyat,
+        };
+      });
+      return next;
+    });
+
+    setTahfizMatrixData((prev) => {
+      const next = { ...prev };
+      parsedRows.forEach((row) => {
+        if (!row.studentId) return;
+        if (!next[row.studentId]) next[row.studentId] = {};
+        Object.entries(row.tahfizScores).forEach(([sNum, score]) => {
+          if (score) next[row.studentId][Number(sNum)] = String(score);
+        });
+      });
+      return next;
+    });
+
+    // 2. Sync to Global Reports immediately
+    parsedRows.forEach((row) => {
+      if (!row.studentId) return;
+      const curReport = reports[row.studentId];
+      const student = students.find((s) => s.id === row.studentId);
+      if (!curReport || !student) return;
+
+      const updatedAspects = (curReport.tahsin.aspects || []).map((asp) => {
+        const importedVal = row.iqraAspects[asp.key];
+        if (importedVal !== undefined && importedVal !== '' && importedVal !== '-') {
+          const num = Math.min(100, Math.max(0, parseInt(importedVal, 10) || 80));
+          return { ...asp, score: num, predicate: getPredicate(num) };
+        }
+        return asp;
+      });
+
+      const validScores = updatedAspects.map((a) => a.score).filter((s) => s > 0);
+      const newTahsinAvg = validScores.length > 0
+        ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length)
+        : curReport.tahsin.averageScore || 85;
+
+      const tScore = row.alQuran.tajwid ?? curReport.tahsin.alQuranExam?.tajwidScore ?? 94;
+      const mScore = row.alQuran.makhraj ?? curReport.tahsin.alQuranExam?.makhrajScore ?? 93;
+      const kScore = row.alQuran.kelancaran ?? curReport.tahsin.alQuranExam?.kelancaranScore ?? 95;
+      const alqAvg = Math.round((tScore + mScore + kScore) / 3);
+      const alqPred = getPredicate(alqAvg);
+      const capaianText = row.alQuran.capaianSuratAyat || curReport.tahsin.alQuranExam?.surahUjian || getAlQuranCapaianSuratAyat(student, curReport.tahsin, curReport.tahfizRecords);
+
+      const autoEval = generateAlQuranExamAutoEvaluation({
+        tajwidScore: tScore,
+        makhrajScore: mScore,
+        kelancaranScore: kScore,
+        studentName: student.name,
+        customNotes: curReport.tahsin.alQuranExam?.customNotes,
+        surahUjian: capaianText,
+      });
+
+      const updatedAlqExam: AlQuranExamRecord = {
+        ...(curReport.tahsin.alQuranExam || {}),
+        tajwidScore: tScore,
+        makhrajScore: mScore,
+        kelancaranScore: kScore,
+        averageScore: alqAvg,
+        letterGrade: getLetterScore(alqAvg),
+        predicate: alqPred,
+        status: 'Lulus',
+        surahUjian: capaianText,
+        autoEvaluation: autoEval,
+        date: curReport.tahsin.alQuranExam?.date || new Date().toISOString().split('T')[0],
+        examinerName: currentTeacher?.name || 'Andi Krisdianto, S.Pd.I',
+      };
+
+      const updatedTahfizRecords = [...curReport.tahfizRecords];
+      Object.entries(row.tahfizScores).forEach(([sNumStr, sScore]) => {
+        const sNum = parseInt(sNumStr, 10);
+        const meta = TAHFIZ_SPREADSHEET_SURAHS.find((s) => s.surahNumber === sNum) || QURAN_SURAHS.find((s) => s.number === sNum);
+        if (!meta) return;
+
+        const existingIdx = updatedTahfizRecords.findIndex((r) => r.surahNumber === sNum);
+        const newRecord = {
+          id: existingIdx >= 0 ? updatedTahfizRecords[existingIdx].id : `rec-${student.id}-${sNum}`,
+          surahNumber: sNum,
+          surahName: meta.name,
+          juzNumber: meta.juz,
+          ayatFrom: 1,
+          ayatTo: (meta as any).totalAyat || 10,
+          gradeScore: sScore,
+          predicate: getPredicate(sScore),
+          isMutqin: sScore >= 75,
+          date: new Date().toISOString().split('T')[0],
+          examinerTeacherName: currentTeacher?.name || 'Ustadz Pembimbing',
+        };
+
+        if (existingIdx >= 0) {
+          updatedTahfizRecords[existingIdx] = newRecord;
+        } else {
+          updatedTahfizRecords.push(newRecord);
+        }
+      });
+
+      const uniqueLulus = Array.from(new Set(updatedTahfizRecords.filter((r) => r.isMutqin).map((r) => r.surahNumber)));
+      const totalAyat = updatedTahfizRecords.reduce((acc, r) => acc + (r.ayatTo - r.ayatFrom + 1), 0);
+      const targetCount = student.targetSurahCount || 37;
+      const completionPct = Math.min(100, Math.round((uniqueLulus.length / targetCount) * 100));
+
+      const updatedReport: StudentReportData = {
+        ...curReport,
+        tahsin: {
+          ...curReport.tahsin,
+          aspects: updatedAspects,
+          averageScore: newTahsinAvg,
+          overallPredicate: getPredicate(newTahsinAvg),
+          lastUpdated: new Date().toISOString().split('T')[0],
+          alQuranExam: updatedAlqExam,
+          makharijulHuruf: mScore,
+          ahkamutTajwid: tScore,
+          fashahahTartil: kScore,
+        },
+        tahfizRecords: updatedTahfizRecords,
+        summaryHafalan: {
+          ...curReport.summaryHafalan,
+          totalSurahLulus: uniqueLulus.length,
+          totalAyatHafal: totalAyat,
+          completionPercentage: completionPct,
+        },
+      };
+
+      updatedBatch[student.id] = updatedReport;
+      onUpdateReport(student.id, updatedReport);
+    });
+
+    if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
+      onBatchUpdateReports(updatedBatch);
+    }
+
+    setSaveSuccessMsg(`Berhasil mengimpor dan menerapkan nilai ${parsedRows.length} santri dari file Excel ke Rapot resmi!`);
+    setTimeout(() => setSaveSuccessMsg(null), 4500);
+  };
+
   // Export current active view to CSV
   const handleExportCSV = () => {
     if (activeSheet === 'absen') {
@@ -870,7 +1078,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             title="Cetak lembar absen dan penilaian resmi format A4"
           >
             <Printer className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Cetak Absen & Penilaian</span>
+            <span>Cetak Absen</span>
           </button>
 
           <button
@@ -882,18 +1090,43 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             <span>Isi Cepat</span>
           </button>
 
+          {/* Tombol Impor Nilai Excel */}
           <button
+            type="button"
+            onClick={() => setIsImportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-blue-300 shadow-2xs"
+            title="Impor nilai santri dari file Microsoft Excel (.xlsx, .xls) atau CSV"
+          >
+            <Upload className="w-3.5 h-3.5 text-blue-700" />
+            <span>Impor Excel</span>
+          </button>
+
+          {/* Tombol Ekspor Nilai Excel (.xlsx) */}
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+            title="Ekspor seluruh lembar pengolahan nilai ke file Microsoft Excel (.xlsx) resmi"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-100" />
+            <span>Ekspor Excel (.xlsx)</span>
+          </button>
+
+          {/* Tombol Ekspor CSV */}
+          <button
+            type="button"
             onClick={handleExportCSV}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-slate-200"
-            title="Ekspor tabel aktif ke file CSV Excel"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-slate-200"
+            title="Ekspor tabel aktif ke file CSV"
           >
             <Download className="w-3.5 h-3.5 text-slate-600" />
-            <span>Ekspor CSV</span>
+            <span>CSV</span>
           </button>
 
           <button
+            type="button"
             onClick={handleSaveAllToReports}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all cursor-pointer"
             title="Simpan semua sel penilaian ke Rapot resmi murid"
           >
             <Save className="w-4 h-4" />
@@ -1744,16 +1977,57 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                               </span>
                             </td>
 
-                            {/* Capaian Surat & Ayat (Editable with Auto-Capaian Default) */}
+                            {/* Capaian Surat & Ayat (Editable with 114 Surahs Picker Dropdown) */}
                             <td className="border border-teal-300 p-0 bg-teal-50/40 text-center font-sans text-[10px]">
-                              <input
-                                type="text"
-                                value={alq.capaianSuratAyat}
-                                onChange={(e) => handleAlQuranCellChange(student.id, 'capaianSuratAyat', e.target.value)}
-                                placeholder="QS. Surat: Ayat..."
-                                className="w-full h-8 px-2 text-center font-bold text-teal-950 border-0 focus:ring-2 focus:ring-teal-500 bg-transparent focus:bg-white truncate"
-                                title="Capaian Surat & Ayat yang otomatis masuk ke kolom keterangan kenaikan jilid rapot"
-                              />
+                              <div className="flex items-center">
+                                <input
+                                  type="text"
+                                  value={alq.capaianSuratAyat}
+                                  onChange={(e) => handleAlQuranCellChange(student.id, 'capaianSuratAyat', e.target.value)}
+                                  placeholder="QS. Surat: Ayat..."
+                                  className="w-full h-8 px-1.5 text-center font-bold text-teal-950 border-0 focus:ring-1 focus:ring-teal-500 bg-transparent focus:bg-white truncate"
+                                  title="Capaian Surat & Ayat (bisa diketik manual atau dipilih lewat tombol panah)"
+                                />
+                                <select
+                                  onChange={(e) => {
+                                    const sNum = Number(e.target.value);
+                                    const sMeta = QURAN_SURAHS.find((s) => s.number === sNum);
+                                    if (sMeta) {
+                                      handleAlQuranCellChange(student.id, 'capaianSuratAyat', `QS. ${sMeta.name}: 1 - ${sMeta.totalAyat}`);
+                                    }
+                                  }}
+                                  value=""
+                                  className="h-8 w-6 bg-teal-100 hover:bg-teal-200 text-teal-900 border-l border-teal-300 cursor-pointer text-[10px] shrink-0 font-bold"
+                                  title="Pilih langsung dari 114 Surat Al-Qur'an"
+                                >
+                                  <option value="" disabled>▼</option>
+                                  <optgroup label="Juz 30 (Surat 78 - 114)">
+                                    {QURAN_SURAHS.filter((s) => s.juz === 30).map((s) => (
+                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                    ))}
+                                  </optgroup>
+                                  <optgroup label="Juz 29 (Surat 67 - 77)">
+                                    {QURAN_SURAHS.filter((s) => s.juz === 29).map((s) => (
+                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                    ))}
+                                  </optgroup>
+                                  <optgroup label="Juz 28 (Surat 58 - 66)">
+                                    {QURAN_SURAHS.filter((s) => s.juz === 28).map((s) => (
+                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                    ))}
+                                  </optgroup>
+                                  <optgroup label="Juz 26 & 27 (Surat 46 - 57)">
+                                    {QURAN_SURAHS.filter((s) => s.juz === 26 || s.juz === 27).map((s) => (
+                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                    ))}
+                                  </optgroup>
+                                  <optgroup label="Juz 1 s.d. 25 (Surat 1 - 45)">
+                                    {QURAN_SURAHS.filter((s) => s.juz < 26).map((s) => (
+                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                    ))}
+                                  </optgroup>
+                                </select>
+                              </div>
                             </td>
                           </React.Fragment>
                         );
@@ -2134,6 +2408,15 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal Impor Nilai dari File Excel (.xlsx, .xls, .csv) */}
+      <ImportNilaiExcelModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        students={filteredStudents}
+        selectedClass={selectedClass}
+        onApplyGrades={handleApplyImportedGrades}
+      />
     </div>
   );
 };
