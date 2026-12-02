@@ -1,24 +1,23 @@
 import React, { useState, useRef } from 'react';
-import { 
-  X, 
-  Upload, 
-  FileSpreadsheet, 
-  Download, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Users, 
-  Sparkles, 
-  ArrowRight,
-  BookOpen,
+import {
+  X,
+  Upload,
+  FileSpreadsheet,
+  Download,
+  CheckCircle2,
+  AlertTriangle,
+  Sparkles,
   Check,
-  AlertCircle
+  AlertCircle,
+  FilePlus2,
+  Layers,
 } from 'lucide-react';
-import { Student } from '../types';
-import { 
-  parseGradeExcelFile, 
-  downloadGradeExcelTemplate, 
-  ParseExcelResult, 
-  ParsedStudentGradeRow 
+import { Student, StudentReportData, SchoolSettings } from '../types';
+import {
+  parseGradeExcelFile,
+  downloadRapotIntegratedExcelTemplate,
+  ParseExcelResult,
+  ParsedStudentGradeRow,
 } from '../utils/gradeExcelManager';
 
 interface ImportNilaiExcelModalProps {
@@ -26,6 +25,9 @@ interface ImportNilaiExcelModalProps {
   onClose: () => void;
   students: Student[];
   selectedClass: string;
+  reports?: Record<string, StudentReportData>;
+  settings?: SchoolSettings;
+  teacherName?: string;
   onApplyGrades: (parsedRows: ParsedStudentGradeRow[]) => void;
 }
 
@@ -34,6 +36,9 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
   onClose,
   students,
   selectedClass,
+  reports = {},
+  settings,
+  teacherName,
   onApplyGrades,
 }) => {
   if (!isOpen) return null;
@@ -81,7 +86,7 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-800 text-white px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -90,10 +95,10 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
-                <span>Impor Nilai dari Microsoft Excel / CSV</span>
+                <span>Format Excel Input Nilai & Impor ke Rapot</span>
               </h3>
               <p className="text-xs text-emerald-200 mt-0.5">
-                Pengolahan Nilai Tahsin Iqro', Ujian Al-Qur'an & Tahfiz Santri • Kelas {selectedClass === 'all' ? 'Semua' : selectedClass}
+                Terintegrasi langsung dengan Rapot Resmi A4 (Tahsin Iqro' 1–6, Al-Qur'an, Tahfiz 69 Surat & Ujian Akhir) • Kelas {selectedClass === 'all' ? 'Semua' : selectedClass}
               </p>
             </div>
           </div>
@@ -106,27 +111,80 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="p-6 overflow-y-auto space-y-5">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
           {/* Top Instruction & Template Download Banner */}
-          <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-emerald-600" />
-                <span>Format File Excel Resmi SMPIA 9</span>
+          <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-600" />
+                  <span>Langkah 1: Unduh Format Excel Pengisian Nilai Terintegrasi Rapot (.xlsx)</span>
+                </div>
+                <p className="text-xs text-emerald-800 mt-1 leading-relaxed">
+                  File Excel sudah dilengkapi rumus otomatis (Rata-rata, Huruf A–E, & Predikat Mumtaz–Rasib), identitas {students.length} santri kelas {selectedClass === 'all' ? 'terpilih' : selectedClass}, serta daftar referensi 114 Surat Al-Qur'an.
+                </p>
               </div>
-              <p className="text-xs text-emerald-800 mt-0.5 leading-relaxed">
-                Anda dapat mengunduh template Excel yang sudah terisi nama & NIS santri kelas {selectedClass === 'all' ? 'pilihan' : selectedClass}, lalu mengisi nilai secara offline di Microsoft Excel.
-              </p>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadRapotIntegratedExcelTemplate({
+                      students,
+                      selectedClass,
+                      reports,
+                      settings,
+                      teacherName,
+                      mode: 'blank',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                  title="Unduh template kosong (berisi daftar nama & NIS santri + rumus Excel siap isi baru)"
+                >
+                  <FilePlus2 className="w-4 h-4 text-emerald-700" />
+                  <span>Format Kosong (.xlsx)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadRapotIntegratedExcelTemplate({
+                      students,
+                      selectedClass,
+                      reports,
+                      settings,
+                      teacherName,
+                      mode: 'prefilled',
+                    })
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
+                  title="Unduh format Excel terisi nilai & data rapot saat ini untuk diedit di Excel"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh Format Excel Rapot (.xlsx)</span>
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => downloadGradeExcelTemplate(students, selectedClass)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer shrink-0"
-              title="Unduh Template Excel Pengisian Nilai"
-            >
-              <Download className="w-4 h-4" />
-              <span>Unduh Template (.xlsx)</span>
-            </button>
+
+            {/* 4 Integrated Sheets Breakdown */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-emerald-200/80 text-[11px]">
+              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
+                <div className="font-bold text-emerald-900">Sheet 1: Tahsin Iqro' & Al-Qur'an</div>
+                <div className="text-slate-600 mt-0.5">Aspek Iqro' Jilid 1–6, Keterangan Jilid, Nilai Tajwid/Makhraj/Kelancaran & Capaian Surat.</div>
+              </div>
+              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
+                <div className="font-bold text-blue-900">Sheet 2: Tahfiz Hafalan Surat</div>
+                <div className="text-slate-600 mt-0.5">Kolom nilai per surat Juz 30, 29, 28, 27 & 26 (69 Surat) + Rata-rata & Predikat otomatis.</div>
+              </div>
+              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
+                <div className="font-bold text-amber-900">Sheet 3: Ujian Akhir & Adab</div>
+                <div className="text-slate-600 mt-0.5">Nilai & catatan Ujian Akhir Bagian B Rapot, nilai Adab (A/B/C) & Catatan Guru.</div>
+              </div>
+              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
+                <div className="font-bold text-purple-900">Sheet 4: Panduan & 114 Surat</div>
+                <div className="text-slate-600 mt-0.5">Petunjuk pengisian, standar rentang nilai Al-Azhar & daftar lengkap 114 surat Al-Qur'an.</div>
+              </div>
+            </div>
           </div>
 
           {/* Upload Drop Zone */}
@@ -162,13 +220,13 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
               </div>
 
               <div className="font-bold text-slate-800 text-sm">
-                Klik untuk memilih file Excel atau seret file ke sini
+                Langkah 2: Klik untuk mengunggah file Excel hasil isian Anda atau seret ke sini
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                Mendukung format <strong>.xlsx</strong>, <strong>.xls</strong>, dan <strong>.csv</strong>
+                Mendukung file multi-sheet format <strong>.xlsx</strong>, <strong>.xls</strong>, dan <strong>.csv</strong>
               </div>
               <div className="text-[11px] text-slate-400 mt-2">
-                Otomatis mengenali NIS/Nama santri, nilai Iqro 3-6, Tajwid, Makhorijul Huruf, Kelancaran, Capaian Surat & Hafalan
+                Sistem otomatis membaca seluruh sheet & menyinkronkan nilai Iqro' 1–6, Al-Qur'an, Hafalan Surat, Ujian Akhir & Adab ke Rapot santri
               </div>
             </div>
           )}
@@ -177,7 +235,7 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
           {isLoading && (
             <div className="p-8 text-center space-y-2">
               <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-emerald-600 border-t-transparent"></div>
-              <div className="text-xs font-bold text-slate-700">Membaca dan memvalidasi file Excel...</div>
+              <div className="text-xs font-bold text-slate-700">Membaca dan memvalidasi seluruh sheet Excel...</div>
             </div>
           )}
 
@@ -198,9 +256,12 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
               {/* Stats Bar */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[11px] font-semibold text-slate-500 uppercase">File Terbaca</div>
+                  <div className="text-[11px] font-semibold text-slate-500 uppercase">File & Sheet Terbaca</div>
                   <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{selectedFile?.name}</div>
-                  <div className="text-[10px] text-slate-400">{parseResult.sheetName}</div>
+                  <div className="text-[10px] text-emerald-700 font-semibold flex items-center gap-1 mt-0.5 truncate">
+                    <Layers className="w-3 h-3 shrink-0" />
+                    <span>{parseResult.sheetsRead.length} Sheet: {parseResult.sheetName}</span>
+                  </div>
                 </div>
 
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
@@ -212,26 +273,27 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
                   <div className="text-[11px] font-semibold text-emerald-700 uppercase">Santri Cocok</div>
                   <div className="text-xl font-black text-emerald-800 mt-0.5">{parseResult.matchedCount} Santri</div>
-                  <div className="text-[10px] text-emerald-600">Siap Diperbarui</div>
+                  <div className="text-[10px] text-emerald-600">Siap Disinkronkan ke Rapot</div>
                 </div>
 
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
                   <div className="text-[11px] font-semibold text-amber-700 uppercase">Kolom Terdeteksi</div>
                   <div className="text-xl font-black text-amber-800 mt-0.5">{parseResult.detectedColumns.length} Kolom</div>
-                  <div className="text-[10px] text-amber-600">Iqro, Al-Qur'an & Tahfiz</div>
+                  <div className="text-[10px] text-amber-600">Iqro', Al-Qur'an, Tahfiz & Ujian</div>
                 </div>
               </div>
 
               {/* Upload Another File Button */}
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-slate-700">
-                  Pratinjau Data Nilai yang akan Diterapkan:
+                  Pratinjau Data Nilai yang akan Diterapkan ke Rapot:
                 </span>
                 <button
                   type="button"
                   onClick={() => {
                     setParseResult(null);
                     setSelectedFile(null);
+                    setErrorMessage(null);
                   }}
                   className="text-emerald-700 hover:text-emerald-900 font-bold hover:underline cursor-pointer"
                 >
@@ -240,19 +302,20 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
               </div>
 
               {/* Table Preview */}
-              <div className="overflow-x-auto max-h-[40vh] border border-slate-200 rounded-xl shadow-xs">
+              <div className="overflow-x-auto max-h-[38vh] border border-slate-200 rounded-xl shadow-xs">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] sticky top-0 z-10 font-bold border-b border-slate-300">
                     <tr>
-                      <th className="py-2.5 px-3 text-center w-12">No</th>
+                      <th className="py-2.5 px-3 text-center w-10">No</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3">NIS</th>
-                      <th className="py-2.5 px-4 min-w-[170px]">Nama Santri</th>
-                      <th className="py-2.5 px-3 text-center">Kelas</th>
-                      <th className="py-2.5 px-3 text-center">Iqro Aspek</th>
+                      <th className="py-2.5 px-3 min-w-[165px]">Nama Santri</th>
+                      <th className="py-2.5 px-2 text-center">Kelas</th>
+                      <th className="py-2.5 px-3 text-center">Iqro' (1–6)</th>
                       <th className="py-2.5 px-3 text-center">Al-Qur'an (T/M/K)</th>
-                      <th className="py-2.5 px-3 min-w-[160px]">Capaian Surat & Ayat</th>
-                      <th className="py-2.5 px-3 text-center">Hafalan Surat</th>
+                      <th className="py-2.5 px-3 min-w-[150px]">Capaian Surat & Ayat</th>
+                      <th className="py-2.5 px-3 text-center">Tahfiz</th>
+                      <th className="py-2.5 px-3 text-center">Ujian & Adab</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-sans text-xs">
@@ -260,6 +323,8 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
                       const iqraCount = Object.keys(row.iqraAspects).length;
                       const hasAlq = row.alQuran.tajwid || row.alQuran.makhraj || row.alQuran.kelancaran;
                       const tahfizCount = Object.keys(row.tahfizScores).length;
+                      const hasExam = row.examResults?.tahfizScore !== undefined || row.examResults?.tahsinScore !== undefined;
+                      const hasAdab = row.adab?.kedisiplinan || row.adab?.adabMushaf;
 
                       return (
                         <tr
@@ -270,7 +335,6 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
                             {idx + 1}
                           </td>
 
-                          {/* Status Cocok */}
                           <td className="py-2 px-3">
                             {row.isMatched ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full border border-emerald-300">
@@ -289,48 +353,54 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
                             {row.nis}
                           </td>
 
-                          <td className="py-2 px-4 font-bold text-slate-900">
+                          <td className="py-2 px-3 font-bold text-slate-900">
                             {row.name}
                           </td>
 
-                          <td className="py-2 px-3 text-center font-semibold text-slate-700">
+                          <td className="py-2 px-2 text-center font-semibold text-slate-700">
                             {row.className}
                           </td>
 
-                          {/* Iqro */}
                           <td className="py-2 px-3 text-center font-mono">
                             {iqraCount > 0 ? (
                               <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                {iqraCount} Aspek
+                                {iqraCount} Aspek {row.currentJilid ? `(J.${row.currentJilid})` : ''}
                               </span>
                             ) : (
                               <span className="text-slate-400">-</span>
                             )}
                           </td>
 
-                          {/* Al-Qur'an */}
                           <td className="py-2 px-3 text-center font-mono">
                             {hasAlq ? (
                               <div className="text-[11px] font-bold text-teal-800">
-                                {row.alQuran.tajwid || '-'} / {row.alQuran.makhraj || '-'} / {row.alQuran.kelancaran || '-'}
+                                {row.alQuran.tajwid ?? '-'} / {row.alQuran.makhraj ?? '-'} / {row.alQuran.kelancaran ?? '-'}
                               </div>
                             ) : (
                               <span className="text-slate-400">-</span>
                             )}
                           </td>
 
-                          {/* Capaian */}
                           <td className="py-2 px-3 text-[11px] font-medium text-slate-700">
                             {row.alQuran.capaianSuratAyat || (
                               <span className="text-slate-400 italic">Otomatis sistem</span>
                             )}
                           </td>
 
-                          {/* Tahfiz */}
                           <td className="py-2 px-3 text-center font-mono">
                             {tahfizCount > 0 ? (
                               <span className="text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                                 {tahfizCount} Surat
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+
+                          <td className="py-2 px-3 text-center text-[11px]">
+                            {hasExam || hasAdab ? (
+                              <span className="text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                                {hasExam ? `Ujian ${row.examResults?.tahfizScore ?? '-'}` : 'Adab OK'}
                               </span>
                             ) : (
                               <span className="text-slate-400">-</span>
@@ -350,8 +420,8 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
         <div className="bg-slate-50 border-t border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-500">
             {parseResult
-              ? `${parseResult.matchedCount} dari ${parseResult.totalRows} santri akan diperbarui nilainya ke database rapot.`
-              : 'Unggah file Excel hasil isian Anda untuk memproses nilai santri.'}
+              ? `${parseResult.matchedCount} dari ${parseResult.totalRows} santri siap diperbarui nilainya langsung ke Rapot resmi.`
+              : 'Unduh format Excel di atas, isi nilai secara offline di Excel, lalu unggah kembali ke sini.'}
           </div>
 
           <div className="flex items-center gap-2">

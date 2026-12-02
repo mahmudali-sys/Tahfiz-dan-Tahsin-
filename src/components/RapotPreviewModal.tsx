@@ -612,7 +612,13 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
 
                         // Ambil nilai untuk Ujian Al-Qur'an atau Jilid Iqro'
                         let jilidAutoNote = '';
-                        let groupKeterangan = group.keterangan;
+                        const jHist = tahsin.jilidHistory?.[group.jilid as any];
+                        let groupKeterangan =
+                          jHist?.keterangan && jHist.keterangan.trim().length > 0
+                            ? jHist.keterangan.trim()
+                            : jHist?.status === 'Perlu Pengulangan'
+                            ? `TETAP DI JILID ${group.jilid}`
+                            : group.keterangan;
 
                         if (isAlQuranGroup) {
                           const alq = tahsin.alQuranExam;

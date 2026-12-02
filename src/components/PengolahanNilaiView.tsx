@@ -42,7 +42,12 @@ import { ImportNilaiExcelModal } from './ImportNilaiExcelModal';
 import { getTodayIso, getYesterdayIso } from './IndonesianDatePicker';
 import { getPredicate, getPredicateColor, QURAN_SURAHS } from '../data/quranData';
 import { getAlQuranCapaianSuratAyat, generateAlQuranExamAutoEvaluation, getLetterScore } from '../data/alazharReportFormat';
-import { exportPengolahanNilaiToExcel, ParsedStudentGradeRow } from '../utils/gradeExcelManager';
+import {
+  exportPengolahanNilaiToExcel,
+  downloadRapotIntegratedExcelTemplate,
+  mergeParsedExcelRowIntoReport,
+  ParsedStudentGradeRow,
+} from '../utils/gradeExcelManager';
 
 interface PengolahanNilaiViewProps {
   students: Student[];
@@ -702,11 +707,11 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     }
   };
 
-  // Apply grades imported from Excel file
+  // Apply grades imported from Excel file (Terintegrasi penuh 4 Sheet ke Rapot Resmi)
   const handleApplyImportedGrades = (parsedRows: ParsedStudentGradeRow[]) => {
     const updatedBatch: Record<string, StudentReportData> = {};
 
-    // 1. Update local matrix state
+    // 1. Update local matrix state in PengolahanNilaiView
     setIqraMatrixData((prev) => {
       const next = { ...prev };
       parsedRows.forEach((row) => {
@@ -728,6 +733,9 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         if (!next[row.studentId]) next[row.studentId] = {};
         Object.entries(row.iqraStatus).forEach(([jNum, st]) => {
           if (st) next[row.studentId][Number(jNum)] = st;
+        });
+        Object.entries(row.iqraJilidKeterangan).forEach(([jNum, ket]) => {
+          if (ket) next[row.studentId][Number(jNum)] = ket;
         });
       });
       return next;
@@ -765,112 +773,29 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       return next;
     });
 
-    // 2. Sync to Global Reports immediately
+    setAttendanceNotes((prev) => {
+      const next = { ...prev };
+      parsedRows.forEach((row) => {
+        if (row.studentId && row.notes) {
+          next[row.studentId] = row.notes;
+        }
+      });
+      return next;
+    });
+
+    // 2. Sync ALL parsed Excel sections to Global Rapot Reports immediately
     parsedRows.forEach((row) => {
       if (!row.studentId) return;
       const curReport = reports[row.studentId];
       const student = students.find((s) => s.id === row.studentId);
       if (!curReport || !student) return;
 
-      const updatedAspects = (curReport.tahsin.aspects || []).map((asp) => {
-        const importedVal = row.iqraAspects[asp.key];
-        if (importedVal !== undefined && importedVal !== '' && importedVal !== '-') {
-          const num = Math.min(100, Math.max(0, parseInt(importedVal, 10) || 80));
-          return { ...asp, score: num, predicate: getPredicate(num) };
-        }
-        return asp;
+      const updatedReport = mergeParsedExcelRowIntoReport({
+        student,
+        currentReport: curReport,
+        parsedRow: row,
+        teacherName: currentTeacher?.name || assignedTeacher.name,
       });
-
-      const validScores = updatedAspects.map((a) => a.score).filter((s) => s > 0);
-      const newTahsinAvg = validScores.length > 0
-        ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length)
-        : curReport.tahsin.averageScore || 85;
-
-      const tScore = row.alQuran.tajwid ?? curReport.tahsin.alQuranExam?.tajwidScore ?? 94;
-      const mScore = row.alQuran.makhraj ?? curReport.tahsin.alQuranExam?.makhrajScore ?? 93;
-      const kScore = row.alQuran.kelancaran ?? curReport.tahsin.alQuranExam?.kelancaranScore ?? 95;
-      const alqAvg = Math.round((tScore + mScore + kScore) / 3);
-      const alqPred = getPredicate(alqAvg);
-      const capaianText = row.alQuran.capaianSuratAyat || curReport.tahsin.alQuranExam?.surahUjian || getAlQuranCapaianSuratAyat(student, curReport.tahsin, curReport.tahfizRecords);
-
-      const autoEval = generateAlQuranExamAutoEvaluation({
-        tajwidScore: tScore,
-        makhrajScore: mScore,
-        kelancaranScore: kScore,
-        studentName: student.name,
-        customNotes: curReport.tahsin.alQuranExam?.customNotes,
-        surahUjian: capaianText,
-      });
-
-      const updatedAlqExam: AlQuranExamRecord = {
-        ...(curReport.tahsin.alQuranExam || {}),
-        tajwidScore: tScore,
-        makhrajScore: mScore,
-        kelancaranScore: kScore,
-        averageScore: alqAvg,
-        letterGrade: getLetterScore(alqAvg),
-        predicate: alqPred,
-        status: 'Lulus',
-        surahUjian: capaianText,
-        autoEvaluation: autoEval,
-        date: curReport.tahsin.alQuranExam?.date || new Date().toISOString().split('T')[0],
-        examinerName: currentTeacher?.name || 'Andi Krisdianto, S.Pd.I',
-      };
-
-      const updatedTahfizRecords = [...curReport.tahfizRecords];
-      Object.entries(row.tahfizScores).forEach(([sNumStr, sScore]) => {
-        const sNum = parseInt(sNumStr, 10);
-        const meta = TAHFIZ_SPREADSHEET_SURAHS.find((s) => s.surahNumber === sNum) || QURAN_SURAHS.find((s) => s.number === sNum);
-        if (!meta) return;
-
-        const existingIdx = updatedTahfizRecords.findIndex((r) => r.surahNumber === sNum);
-        const newRecord = {
-          id: existingIdx >= 0 ? updatedTahfizRecords[existingIdx].id : `rec-${student.id}-${sNum}`,
-          surahNumber: sNum,
-          surahName: meta.name,
-          juzNumber: meta.juz,
-          ayatFrom: 1,
-          ayatTo: (meta as any).totalAyat || 10,
-          gradeScore: sScore,
-          predicate: getPredicate(sScore),
-          isMutqin: sScore >= 75,
-          date: new Date().toISOString().split('T')[0],
-          examinerTeacherName: currentTeacher?.name || 'Ustadz Pembimbing',
-        };
-
-        if (existingIdx >= 0) {
-          updatedTahfizRecords[existingIdx] = newRecord;
-        } else {
-          updatedTahfizRecords.push(newRecord);
-        }
-      });
-
-      const uniqueLulus = Array.from(new Set(updatedTahfizRecords.filter((r) => r.isMutqin).map((r) => r.surahNumber)));
-      const totalAyat = updatedTahfizRecords.reduce((acc, r) => acc + (r.ayatTo - r.ayatFrom + 1), 0);
-      const targetCount = student.targetSurahCount || 37;
-      const completionPct = Math.min(100, Math.round((uniqueLulus.length / targetCount) * 100));
-
-      const updatedReport: StudentReportData = {
-        ...curReport,
-        tahsin: {
-          ...curReport.tahsin,
-          aspects: updatedAspects,
-          averageScore: newTahsinAvg,
-          overallPredicate: getPredicate(newTahsinAvg),
-          lastUpdated: new Date().toISOString().split('T')[0],
-          alQuranExam: updatedAlqExam,
-          makharijulHuruf: mScore,
-          ahkamutTajwid: tScore,
-          fashahahTartil: kScore,
-        },
-        tahfizRecords: updatedTahfizRecords,
-        summaryHafalan: {
-          ...curReport.summaryHafalan,
-          totalSurahLulus: uniqueLulus.length,
-          totalAyatHafal: totalAyat,
-          completionPercentage: completionPct,
-        },
-      };
 
       updatedBatch[student.id] = updatedReport;
       onUpdateReport(student.id, updatedReport);
@@ -880,8 +805,10 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       onBatchUpdateReports(updatedBatch);
     }
 
-    setSaveSuccessMsg(`Berhasil mengimpor dan menerapkan nilai ${parsedRows.length} santri dari file Excel ke Rapot resmi!`);
-    setTimeout(() => setSaveSuccessMsg(null), 4500);
+    setSaveSuccessMsg(
+      `Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot Resmi & Cloud!`
+    );
+    setTimeout(() => setSaveSuccessMsg(null), 5000);
   };
 
   // Export current active view to CSV
@@ -1090,12 +1017,36 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             <span>Isi Cepat</span>
           </button>
 
+          {/* Tombol Unduh Format Input Nilai Excel Terintegrasi Rapot */}
+          <button
+            type="button"
+            onClick={() => {
+              downloadRapotIntegratedExcelTemplate({
+                students: filteredStudents,
+                selectedClass,
+                reports,
+                settings,
+                teacherName: currentTeacher?.name || assignedTeacher.name,
+                mode: 'prefilled',
+              });
+              setSaveSuccessMsg(
+                `Format Excel Input Nilai Rapot Kelas ${selectedClass} (.xlsx) berhasil diunduh! Isi nilai lalu unggah via tombol Impor Excel.`
+              );
+              setTimeout(() => setSaveSuccessMsg(null), 4500);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-900 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-teal-300 shadow-2xs"
+            title="Unduh Format Excel (.xlsx) siap isi yang terintegrasi penuh dengan Rapot Resmi"
+          >
+            <Download className="w-3.5 h-3.5 text-teal-700" />
+            <span>Format Excel Rapot</span>
+          </button>
+
           {/* Tombol Impor Nilai Excel */}
           <button
             type="button"
             onClick={() => setIsImportModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-blue-300 shadow-2xs"
-            title="Impor nilai santri dari file Microsoft Excel (.xlsx, .xls) atau CSV"
+            title="Impor nilai santri dari file Microsoft Excel (.xlsx, .xls) atau CSV langsung ke Rapot"
           >
             <Upload className="w-3.5 h-3.5 text-blue-700" />
             <span>Impor Excel</span>
@@ -2409,12 +2360,15 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         </div>
       )}
 
-      {/* Modal Impor Nilai dari File Excel (.xlsx, .xls, .csv) */}
+      {/* Modal Impor Nilai & Format Excel Terintegrasi Rapot */}
       <ImportNilaiExcelModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         students={filteredStudents}
         selectedClass={selectedClass}
+        reports={reports}
+        settings={settings}
+        teacherName={currentTeacher?.name || assignedTeacher.name}
         onApplyGrades={handleApplyImportedGrades}
       />
     </div>

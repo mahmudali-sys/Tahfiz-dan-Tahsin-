@@ -12,9 +12,10 @@ import {
   Users, 
   Award,
   Sparkles,
-  FileSpreadsheet,
+  FileSpreadsheet, 
   ChevronRight,
-  Calendar
+  Calendar,
+  Upload
 } from 'lucide-react';
 import { Student, Teacher, StudentReportData, SchoolSettings } from '../types';
 import { getPredicate, getPredicateColor } from '../data/quranData';
@@ -23,12 +24,18 @@ import { GradeInputModal } from './GradeInputModal';
 import { RapotPreviewModal } from './RapotPreviewModal';
 import { QuranSimakanModal } from './QuranSimakanModal';
 import { BulkStudentImportModal } from './BulkStudentImportModal';
+import { ImportNilaiExcelModal } from './ImportNilaiExcelModal';
 import { AttendanceAndHafalanModal } from './AttendanceAndHafalanModal';
 import { SertifikatTahfizModal } from './SertifikatTahfizModal';
 import { formatToIndonesianDate, getTodayIso, toIsoDate } from './IndonesianDatePicker';
 import { TahfizSurahRecord } from '../types';
 import { SMPIA9_VALID_CLASSES } from '../utils/studentImporter';
 import { getAlQuranCapaianSuratAyat } from '../data/alazharReportFormat';
+import {
+  downloadRapotIntegratedExcelTemplate,
+  mergeParsedExcelRowIntoReport,
+  ParsedStudentGradeRow,
+} from '../utils/gradeExcelManager';
 
 interface TeacherDashboardProps {
   currentTeacher: Teacher;
@@ -36,6 +43,7 @@ interface TeacherDashboardProps {
   reports: Record<string, StudentReportData>;
   settings: SchoolSettings;
   onUpdateReport: (studentId: string, updatedReport: StudentReportData) => void;
+  onBatchUpdateReports?: (updatedReports: Record<string, StudentReportData>) => void;
   onImportStudents?: (students: Student[], mode: 'append' | 'replace') => void;
   onOpenProcessingMenu?: (className?: string) => void;
   teachers?: Teacher[];
@@ -48,6 +56,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   reports,
   settings,
   onUpdateReport,
+  onBatchUpdateReports,
   onImportStudents,
   onOpenProcessingMenu,
   teachers = [],
@@ -55,6 +64,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 }) => {
   const [selectedClass, setSelectedClass] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [excelToast, setExcelToast] = useState<string | null>(null);
   
   // Modals
   const [selectedStudentForGrading, setSelectedStudentForGrading] = useState<StudentReportData | null>(null);
@@ -62,9 +72,36 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [selectedStudentForCert, setSelectedStudentForCert] = useState<StudentReportData | null>(null);
   const [simakanStudent, setSimakanStudent] = useState<Student | null>(null);
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+  const [isExcelGradeImportOpen, setIsExcelGradeImportOpen] = useState(false);
   const [isAttendanceModalOpen, setIsAttendanceModalOpen] = useState(false);
   const [modalInitialStudentId, setModalInitialStudentId] = useState<string | undefined>(undefined);
   const [attendanceDate, setAttendanceDate] = useState<string>(() => getTodayIso());
+
+  const handleApplyExcelGrades = (parsedRows: ParsedStudentGradeRow[]) => {
+    const updatedBatch: Record<string, StudentReportData> = {};
+    parsedRows.forEach((row) => {
+      if (!row.studentId) return;
+      const student = students.find((s) => s.id === row.studentId);
+      const curReport = reports[row.studentId];
+      if (!student || !curReport) return;
+
+      const updated = mergeParsedExcelRowIntoReport({
+        student,
+        currentReport: curReport,
+        parsedRow: row,
+        teacherName: currentTeacher.name,
+      });
+      updatedBatch[student.id] = updated;
+      onUpdateReport(student.id, updated);
+    });
+
+    if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
+      onBatchUpdateReports(updatedBatch);
+    }
+
+    setExcelToast(`Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot!`);
+    setTimeout(() => setExcelToast(null), 5000);
+  };
 
   const handleSaveAttendanceAndSetoran = (params: {
     studentId: string;
@@ -214,14 +251,63 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 self-stretch sm:self-auto">
+            <button
+              type="button"
+              onClick={() => {
+                downloadRapotIntegratedExcelTemplate({
+                  students: filteredStudents,
+                  selectedClass,
+                  reports,
+                  settings,
+                  teacherName: currentTeacher.name,
+                  mode: 'prefilled',
+                });
+                setExcelToast(`Format Excel Nilai Rapot (.xlsx) berhasil diunduh (${filteredStudents.length} santri).`);
+                setTimeout(() => setExcelToast(null), 4500);
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-emerald-400/40 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap justify-center"
+              title="Unduh Format Excel (.xlsx) terintegrasi rapot untuk diisi guru"
+            >
+              <Download className="w-4 h-4 text-emerald-300" />
+              <span>Format Excel Rapot</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsExcelGradeImportOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-blue-500 hover:bg-blue-400 text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer whitespace-nowrap justify-center"
+              title="Impor nilai dari Format Excel langsung ke Rapot santri"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Impor Nilai Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenProcessingMenu(selectedClass !== 'all' ? selectedClass : '7B')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all cursor-pointer whitespace-nowrap justify-center"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-slate-950" />
+              <span>Buka Lembar Pengolahan Nilai</span>
+              <ChevronRight className="w-4 h-4 text-slate-950" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {excelToast && (
+        <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center justify-between text-xs text-emerald-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="font-semibold">{excelToast}</span>
+          </div>
           <button
             type="button"
-            onClick={() => onOpenProcessingMenu(selectedClass !== 'all' ? selectedClass : '7B')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all cursor-pointer whitespace-nowrap self-stretch sm:self-auto justify-center"
+            onClick={() => setExcelToast(null)}
+            className="text-emerald-700 font-bold hover:underline cursor-pointer"
           >
-            <FileSpreadsheet className="w-4 h-4 text-slate-950" />
-            <span>Buka Lembar Pengolahan Nilai</span>
-            <ChevronRight className="w-4 h-4 text-slate-950" />
+            Tutup
           </button>
         </div>
       )}
@@ -685,6 +771,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
           defaultJuz={selectedStudentForCert.summaryHafalan?.juzCompleted?.[0] || 30}
         />
       )}
+
+      {/* Modal Format Excel Input Nilai & Impor ke Rapot */}
+      <ImportNilaiExcelModal
+        isOpen={isExcelGradeImportOpen}
+        onClose={() => setIsExcelGradeImportOpen(false)}
+        students={filteredStudents}
+        selectedClass={selectedClass}
+        reports={reports}
+        settings={settings}
+        teacherName={currentTeacher.name}
+        onApplyGrades={handleApplyExcelGrades}
+      />
     </div>
   );
 };

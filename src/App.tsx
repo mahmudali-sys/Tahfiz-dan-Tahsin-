@@ -739,6 +739,7 @@ export default function App() {
                 reports={reports}
                 settings={settings}
                 onUpdateReport={handleUpdateReport}
+                onBatchUpdateReports={handleBatchUpdateReports}
                 onImportStudents={handleImportStudents}
                 teachers={teachers}
                 onUpdateSettings={handleUpdateSettings}

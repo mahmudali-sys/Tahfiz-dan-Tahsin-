@@ -67,6 +67,7 @@ export interface IqroJilidRecord {
   completedHalaman?: number;
   date?: string;
   notes?: string;
+  keterangan?: string;
 }
 
 export interface AlQuranExamRecord {

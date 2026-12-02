@@ -235,7 +235,13 @@ export function generateRapotPDF(
     const isAlQuran = jilidGroup.jilid === 7 || jilidGroup.jilidLabel === "Al-Qur'an";
 
     let jilidAutoNote = '';
-    let groupKeterangan = jilidGroup.keterangan;
+    const jHist = tahsin.jilidHistory?.[jilidGroup.jilid as any];
+    let groupKeterangan =
+      jHist?.keterangan && jHist.keterangan.trim().length > 0
+        ? jHist.keterangan.trim()
+        : jHist?.status === 'Perlu Pengulangan'
+        ? `TETAP DI JILID ${jilidGroup.jilid}`
+        : jilidGroup.keterangan;
 
     if (isAlQuran) {
       const alq = tahsin.alQuranExam;
@@ -257,16 +263,12 @@ export function generateRapotPDF(
       let jilidScoreSum = 0;
       jilidGroup.aspects.forEach((asp) => {
         let sc = asp.defaultScore;
-        if (tahsin.aspects && tahsin.aspects.length > 0) {
-          const found = tahsin.aspects.find(
-            (a) => a.key === asp.id || a.name.toLowerCase().includes(asp.name.toLowerCase().slice(0, 10))
-          );
-          if (found) sc = found.score;
-          else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]?.score) {
-            sc = tahsin.jilidHistory[jilidGroup.jilid as any].score;
-          }
-        } else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]?.score) {
-          sc = tahsin.jilidHistory[jilidGroup.jilid as any].score;
+        const found = tahsin.aspects?.find(
+          (a) => a.key === asp.id || a.name.toLowerCase().includes(asp.name.toLowerCase().slice(0, 10))
+        );
+        if (found) sc = found.score;
+        else if (jHist?.score && jHist.score > 0) {
+          sc = jHist.score;
         }
         jilidScoreSum += sc;
       });
@@ -275,7 +277,7 @@ export function generateRapotPDF(
         jilidGroup.jilid,
         jilidAvgScore,
         student.name,
-        tahsin.jilidHistory?.[jilidGroup.jilid as any]?.notes
+        jHist?.notes
       );
     }
 
@@ -289,16 +291,15 @@ export function generateRapotPDF(
         if (aspect.id === 'alq_tajwid') scoreNum = alq?.tajwidScore ?? 94;
         else if (aspect.id === 'alq_makhraj') scoreNum = alq?.makhrajScore ?? 93;
         else if (aspect.id === 'alq_kelancaran') scoreNum = alq?.kelancaranScore ?? 95;
-      } else if (tahsin.aspects && tahsin.aspects.length > 0) {
-        const found = tahsin.aspects.find(
+      } else {
+        const found = tahsin.aspects?.find(
           (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
         );
         if (found) {
           scoreNum = found.score;
+        } else if (jHist?.score && jHist.score > 0) {
+          scoreNum = jHist.score;
         }
-      } else if (tahsin.jilidHistory && tahsin.jilidHistory[jilidGroup.jilid as any]) {
-        const histScore = tahsin.jilidHistory[jilidGroup.jilid as any]?.score;
-        if (histScore && histScore > 0) scoreNum = histScore;
       }
 
       const letterGrade = getLetterScore(scoreNum);
