@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { AdminDashboard } from './components/AdminDashboard';
 import { TeacherDashboard } from './components/TeacherDashboard';
@@ -19,8 +19,13 @@ import {
   pushFullSyncData, 
   pushSingleReport, 
   pushBatchReports, 
-  pushResetDatabase, 
-  detectDeviceName 
+  pushAttendanceSync,
+  pushResetDatabase,
+  subscribeToSyncStream,
+  detectDeviceName,
+  SyncStatus,
+  FullSyncData,
+  SyncMutationResult,
 } from './services/syncService';
 import { ShieldCheck, GraduationCap, UserCheck, BookOpen, Info, Cloud, RefreshCw, CheckCircle2 } from 'lucide-react';
 
@@ -29,10 +34,15 @@ const STORAGE_KEYS = {
   TEACHERS: 'smpia9_teachers_v1',
   REPORTS: 'smpia9_reports_v1',
   SETTINGS: 'smpia9_settings_v1',
+  ATTENDANCE_BY_KEY: 'smpia9_attendance_map_v1',
+  ATTENDANCE_NOTES: 'smpia9_attendance_notes_v1',
   CURRENT_ROLE: 'smpia9_role_v1',
   CURRENT_TEACHER: 'smpia9_cur_teacher_v1',
   CURRENT_STUDENT: 'smpia9_cur_student_v1',
   SERVER_VERSION: 'smpia9_server_version_v1',
+  LAST_UPDATED: 'smpia9_server_last_updated_v1',
+  INSTANCE_ID: 'smpia9_server_instance_v1',
+  PENDING_SYNC: 'smpia9_pending_sync_v1',
 };
 
 export default function App() {
@@ -115,83 +125,271 @@ export default function App() {
     return localStorage.getItem(STORAGE_KEYS.CURRENT_STUDENT) || INITIAL_STUDENTS[0].id;
   });
 
+  const [attendanceByKey, setAttendanceByKey] = useState<Record<string, Record<string, 'H' | 'S' | 'I' | 'A'>>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ATTENDANCE_BY_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [attendanceNotes, setAttendanceNotes] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ATTENDANCE_NOTES);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
   const [activeView, setActiveView] = useState<'dashboard' | 'pengolahan_nilai'>('dashboard');
   const [processingClass, setProcessingClass] = useState<string>('7B');
 
   // Multi-Device Cloud Sync State (Laptop, iPad, HP)
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [lastSyncTime, setLastSyncTime] = useState<Date | null>(() => new Date());
+  const [serverReachable, setServerReachable] = useState<boolean | null>(null);
+  const [pendingLocalChanges, setPendingLocalChanges] = useState<boolean>(() => {
+    return localStorage.getItem(STORAGE_KEYS.PENDING_SYNC) === 'true';
+  });
+  const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
   const [lastUpdatedByDevice, setLastUpdatedByDevice] = useState<string>('');
   const [serverVersion, setServerVersion] = useState<number>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SERVER_VERSION);
-    return saved ? parseInt(saved, 10) : 1;
+    return saved ? parseInt(saved, 10) || 0 : 0;
+  });
+  const [lastServerUpdated, setLastServerUpdated] = useState<string>(() => {
+    return localStorage.getItem(STORAGE_KEYS.LAST_UPDATED) || '';
+  });
+  const [serverInstanceId, setServerInstanceId] = useState<string>(() => {
+    return localStorage.getItem(STORAGE_KEYS.INSTANCE_ID) || '';
   });
   const [isSyncModalOpen, setIsSyncModalOpen] = useState<boolean>(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
 
-  // 1. Initial Load: Fetch master database from server (shared between Laptop, iPad, HP)
-  useEffect(() => {
-    let isMounted = true;
-    async function loadMasterData() {
-      setIsSyncing(true);
-      const serverData = await fetchServerData();
-      if (isMounted && serverData) {
-        if (serverData.students && serverData.students.length > 0) {
-          setStudents(serverData.students);
-        }
-        if (serverData.teachers && serverData.teachers.length > 0) {
-          setTeachers(serverData.teachers);
-        }
-        if (serverData.reports && Object.keys(serverData.reports).length > 0) {
-          setReports(serverData.reports);
-        }
-        if (serverData.settings) {
-          setSettings(serverData.settings);
-        }
-        setServerVersion(serverData.version);
-        localStorage.setItem(STORAGE_KEYS.SERVER_VERSION, String(serverData.version));
-        setLastSyncTime(new Date());
-      }
-      if (isMounted) {
-        setIsSyncing(false);
-      }
-    }
-    loadMasterData();
+  // Refs to avoid stale closures in SSE / intervals / event listeners
+  const serverVersionRef = useRef(serverVersion);
+  const lastServerUpdatedRef = useRef(lastServerUpdated);
+  const serverInstanceIdRef = useRef(serverInstanceId);
+  const pendingSyncRef = useRef(pendingLocalChanges);
+  const isFetchingRef = useRef(false);
 
-    return () => {
-      isMounted = false;
+  useEffect(() => {
+    serverVersionRef.current = serverVersion;
+  }, [serverVersion]);
+
+  useEffect(() => {
+    lastServerUpdatedRef.current = lastServerUpdated;
+  }, [lastServerUpdated]);
+
+  useEffect(() => {
+    serverInstanceIdRef.current = serverInstanceId;
+  }, [serverInstanceId]);
+
+  useEffect(() => {
+    pendingSyncRef.current = pendingLocalChanges;
+    try {
+      localStorage.setItem(STORAGE_KEYS.PENDING_SYNC, pendingLocalChanges ? 'true' : 'false');
+    } catch {}
+  }, [pendingLocalChanges]);
+
+  const latestSnapshotRef = useRef({
+    students,
+    teachers,
+    reports,
+    settings,
+    attendanceByKey,
+    attendanceNotes,
+  });
+
+  useEffect(() => {
+    latestSnapshotRef.current = {
+      students,
+      teachers,
+      reports,
+      settings,
+      attendanceByKey,
+      attendanceNotes,
     };
+  }, [students, teachers, reports, settings, attendanceByKey, attendanceNotes]);
+
+  const showToast = useCallback((msg: string, duration = 3500) => {
+    setSyncToast(msg);
+    setTimeout(() => {
+      setSyncToast((cur) => (cur === msg ? null : cur));
+    }, duration);
   }, []);
 
-  // 2. Multi-device background sync polling (every 5 seconds & on window focus)
+  const updateServerMeta = useCallback((meta: {
+    version?: number;
+    lastUpdated?: string;
+    instanceId?: string;
+    updatedByDevice?: string;
+  }) => {
+    if (typeof meta.version === 'number') {
+      serverVersionRef.current = meta.version;
+      setServerVersion(meta.version);
+      try {
+        localStorage.setItem(STORAGE_KEYS.SERVER_VERSION, String(meta.version));
+      } catch {}
+    }
+    if (meta.lastUpdated) {
+      lastServerUpdatedRef.current = meta.lastUpdated;
+      setLastServerUpdated(meta.lastUpdated);
+      try {
+        localStorage.setItem(STORAGE_KEYS.LAST_UPDATED, meta.lastUpdated);
+      } catch {}
+    }
+    if (meta.instanceId) {
+      serverInstanceIdRef.current = meta.instanceId;
+      setServerInstanceId(meta.instanceId);
+      try {
+        localStorage.setItem(STORAGE_KEYS.INSTANCE_ID, meta.instanceId);
+      } catch {}
+    }
+    if (meta.updatedByDevice) {
+      setLastUpdatedByDevice(meta.updatedByDevice);
+    }
+  }, []);
+
+  const applyServerSnapshot = useCallback((serverData: FullSyncData, notifyRemoteUpdate = false) => {
+    if (serverData.students && serverData.students.length > 0) {
+      setStudents(serverData.students);
+    }
+    if (serverData.teachers && serverData.teachers.length > 0) {
+      setTeachers(serverData.teachers);
+    }
+    if (serverData.reports && Object.keys(serverData.reports).length > 0) {
+      setReports(serverData.reports);
+    }
+    if (serverData.settings) {
+      const nextSettings = { ...serverData.settings };
+      if (!nextSettings.principalName || nextSettings.principalName !== 'Andi Krisdianto, S.Pd.I') {
+        nextSettings.principalName = 'Andi Krisdianto, S.Pd.I';
+      }
+      setSettings(nextSettings);
+    }
+    if (serverData.attendance) {
+      setAttendanceByKey(serverData.attendance);
+    }
+    if (serverData.attendanceNotes) {
+      setAttendanceNotes(serverData.attendanceNotes);
+    }
+
+    updateServerMeta({
+      version: serverData.version,
+      lastUpdated: serverData.lastUpdated,
+      instanceId: serverData.instanceId,
+      updatedByDevice: serverData.updatedByDevice,
+    });
+    setPendingLocalChanges(false);
+    setServerReachable(true);
+    setLastSyncTime(new Date());
+
+    if (notifyRemoteUpdate && serverData.updatedByDevice) {
+      showToast(`Data diperbarui otomatis dari ${serverData.updatedByDevice}`);
+    }
+  }, [showToast, updateServerMeta]);
+
+  const syncMutationResult = useCallback((res: SyncMutationResult) => {
+    if (res.success) {
+      setServerReachable(true);
+      setPendingLocalChanges(false);
+      updateServerMeta({
+        version: res.version,
+        lastUpdated: res.lastUpdated,
+        instanceId: res.instanceId,
+        updatedByDevice: detectDeviceName(),
+      });
+      setLastSyncTime(new Date());
+    } else {
+      setServerReachable(false);
+      setPendingLocalChanges(true);
+    }
+  }, [updateServerMeta]);
+
+  const flushPendingChangesToServer = useCallback(async () => {
+    const snap = latestSnapshotRef.current;
+    const res = await pushFullSyncData({
+      students: snap.students,
+      teachers: snap.teachers,
+      reports: snap.reports,
+      settings: snap.settings,
+      attendance: snap.attendanceByKey,
+      attendanceNotes: snap.attendanceNotes,
+    });
+    syncMutationResult(res);
+    return res.success;
+  }, [syncMutationResult]);
+
+  const pullLatestFromServer = useCallback(async (notifyIfRemote = false) => {
+    if (isFetchingRef.current) return false;
+    isFetchingRef.current = true;
+    setIsSyncing(true);
+    try {
+      const serverData = await fetchServerData();
+      if (!serverData) {
+        setServerReachable(false);
+        return false;
+      }
+
+      setServerReachable(true);
+
+      // If this device had unpushed offline edits and the server is still on fresh seed,
+      // promote this device's edits to the server so nothing gets lost!
+      if (pendingSyncRef.current && serverData.isInitialSeed) {
+        await flushPendingChangesToServer();
+        return true;
+      }
+
+      applyServerSnapshot(serverData, notifyIfRemote);
+      return true;
+    } finally {
+      isFetchingRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [applyServerSnapshot, flushPendingChangesToServer]);
+
+  // 1. Initial Load: Fetch master database from server (shared between Laptop, iPad, HP)
+  useEffect(() => {
+    pullLatestFromServer(false);
+  }, [pullLatestFromServer]);
+
+  // 2. Multi-device Real-Time Sync (SSE stream + 4s polling fallback + focus/visibility/online)
   useEffect(() => {
     let isChecking = false;
 
+    const handlePotentialRemoteChange = async (status: SyncStatus) => {
+      setServerReachable(true);
+
+      if (pendingSyncRef.current && status.isInitialSeed) {
+        await flushPendingChangesToServer();
+        return;
+      }
+
+      const hasChanged =
+        status.version !== serverVersionRef.current ||
+        (status.lastUpdated && status.lastUpdated !== lastServerUpdatedRef.current) ||
+        (status.instanceId && serverInstanceIdRef.current && status.instanceId !== serverInstanceIdRef.current);
+
+      if (hasChanged) {
+        const isOtherDevice = !status.updatedByDevice || status.updatedByDevice !== detectDeviceName();
+        await pullLatestFromServer(isOtherDevice);
+      } else if (pendingSyncRef.current) {
+        await flushPendingChangesToServer();
+      }
+    };
+
     async function pollServer() {
-      if (isChecking) return;
+      if (isChecking || isFetchingRef.current) return;
       isChecking = true;
       try {
         const status = await checkServerStatus();
-        if (status && status.version > serverVersion) {
-          // Newer data exists on server (e.g. from Laptop, iPad, or HP)
-          setIsSyncing(true);
-          const fresh = await fetchServerData();
-          if (fresh) {
-            setStudents(fresh.students);
-            setTeachers(fresh.teachers);
-            setReports(fresh.reports);
-            setSettings(fresh.settings);
-            setServerVersion(fresh.version);
-            localStorage.setItem(STORAGE_KEYS.SERVER_VERSION, String(fresh.version));
-            setLastSyncTime(new Date());
-            if (status.updatedByDevice) {
-              setLastUpdatedByDevice(status.updatedByDevice);
-              setSyncToast(`Data diperbarui otomatis dari ${status.updatedByDevice}`);
-              setTimeout(() => setSyncToast(null), 3500);
-            }
-          }
-          setIsSyncing(false);
+        if (!status) {
+          setServerReachable(false);
+          return;
         }
+        await handlePotentialRemoteChange(status);
       } catch (err) {
         console.warn('Sync poll error:', err);
       } finally {
@@ -199,21 +397,41 @@ export default function App() {
       }
     }
 
-    const interval = setInterval(pollServer, 5000);
+    const unsubscribeStream = subscribeToSyncStream(
+      (status) => {
+        handlePotentialRemoteChange(status);
+      },
+      (connected) => {
+        if (connected) {
+          setServerReachable(true);
+        }
+      }
+    );
 
-    const onFocus = () => {
+    const interval = setInterval(pollServer, 4000);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible' || document.hasFocus()) {
+        pollServer();
+      }
+    };
+
+    const onOnline = () => {
       pollServer();
     };
 
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onFocus);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    window.addEventListener('online', onOnline);
 
     return () => {
+      unsubscribeStream();
       clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onFocus);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.removeEventListener('online', onOnline);
     };
-  }, [serverVersion]);
+  }, [flushPendingChangesToServer, pullLatestFromServer]);
 
   // Handle role change with view check
   const handleRoleChange = (newRole: UserRole) => {
@@ -243,6 +461,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
   }, [settings]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.ATTENDANCE_BY_KEY, JSON.stringify(attendanceByKey));
+  }, [attendanceByKey]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.ATTENDANCE_NOTES, JSON.stringify(attendanceNotes));
+  }, [attendanceNotes]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.CURRENT_TEACHER, currentTeacherId);
@@ -299,8 +525,7 @@ export default function App() {
     // Push to server
     setIsSyncing(true);
     const res = await pushFullSyncData({ students: updatedList, reports: updatedReports });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -359,8 +584,7 @@ export default function App() {
     // Push to server
     setIsSyncing(true);
     const res = await pushFullSyncData({ students: updatedStudentList, reports: updatedReports });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -378,8 +602,7 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushFullSyncData({ students: updatedStudents, reports: updatedReports });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -399,8 +622,7 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushFullSyncData({ students: updatedStudents, reports: updatedReports });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -424,8 +646,7 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushFullSyncData({ teachers: updatedTeachers });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -435,7 +656,7 @@ export default function App() {
     const remainingTeachers = teachers.filter((t) => !idSet.has(t.id));
 
     if (remainingTeachers.length === 0) {
-      alert('Tidak dapat menghapus semua guru. Minimal harus ada 1 guru aktif di sistem.');
+      showToast('Tidak dapat menghapus semua guru. Minimal harus ada 1 guru aktif di sistem.');
       return;
     }
 
@@ -456,8 +677,7 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushFullSyncData({ teachers: remainingTeachers, students: updatedStudents });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -473,14 +693,13 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushFullSyncData({ teachers: updatedTeachers });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
   const handleDeleteTeacher = async (id: string) => {
     if (teachers.length <= 1) {
-      alert('Minimal harus ada 1 guru terdaftar.');
+      showToast('Minimal harus ada 1 guru terdaftar.');
       return;
     }
     const updated = teachers.filter((t) => t.id !== id);
@@ -491,8 +710,7 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushFullSyncData({ teachers: updated });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -505,8 +723,7 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushSingleReport(studentId, updatedReport);
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -519,8 +736,33 @@ export default function App() {
 
     setIsSyncing(true);
     const res = await pushBatchReports(updatedReportsBatch);
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
+    setIsSyncing(false);
+  };
+
+  // Attendance & Daily Notes sync handler
+  const handleUpdateAttendance = async (params: {
+    dateKey: string;
+    attendanceMap: Record<string, 'H' | 'S' | 'I' | 'A'>;
+    notesMap?: Record<string, string>;
+  }) => {
+    setAttendanceByKey((prev) => ({
+      ...prev,
+      [params.dateKey]: {
+        ...(prev[params.dateKey] || {}),
+        ...params.attendanceMap,
+      },
+    }));
+    if (params.notesMap) {
+      setAttendanceNotes((prev) => ({
+        ...prev,
+        ...params.notesMap,
+      }));
+    }
+
+    setIsSyncing(true);
+    const res = await pushAttendanceSync(params);
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -528,8 +770,7 @@ export default function App() {
     setSettings(newSettings);
     setIsSyncing(true);
     const res = await pushFullSyncData({ settings: newSettings });
-    if (res.version) setServerVersion(res.version);
-    setLastSyncTime(new Date());
+    syncMutationResult(res);
     setIsSyncing(false);
   };
 
@@ -538,32 +779,38 @@ export default function App() {
     setTeachers(INITIAL_TEACHERS);
     setReports(INITIAL_REPORTS);
     setSettings(INITIAL_SCHOOL_SETTINGS);
+    setAttendanceByKey({});
+    setAttendanceNotes({});
     setCurrentTeacherId(INITIAL_TEACHERS[0].id);
     setCurrentStudentId(INITIAL_STUDENTS[0].id);
     localStorage.clear();
 
     setIsSyncing(true);
     await pushResetDatabase();
-    setLastSyncTime(new Date());
+    await pullLatestFromServer(false);
     setIsSyncing(false);
   };
 
-  // Manual sync triggered from Sync Modal
+  // Manual sync triggered from Sync Modal (pulls latest from server)
   const handleManualSync = async () => {
-    setIsSyncing(true);
-    const fresh = await fetchServerData();
-    if (fresh) {
-      setStudents(fresh.students);
-      setTeachers(fresh.teachers);
-      setReports(fresh.reports);
-      setSettings(fresh.settings);
-      setServerVersion(fresh.version);
-      localStorage.setItem(STORAGE_KEYS.SERVER_VERSION, String(fresh.version));
-      setLastSyncTime(new Date());
-      setSyncToast('Sinkronisasi selesai! Data terbaru dari cloud berhasil dimuat.');
-      setTimeout(() => setSyncToast(null), 3000);
+    const ok = await pullLatestFromServer(false);
+    if (ok) {
+      showToast('Sinkronisasi selesai! Data terbaru dari server berhasil dimuat.');
+    } else {
+      showToast('Server sinkronisasi tidak terjangkau. Pastikan koneksi internet & link URL sama.');
     }
+  };
+
+  // Force push this device's data to server so HP/iPad/Laptop pull from it
+  const handlePushLocalToServer = async () => {
+    setIsSyncing(true);
+    const ok = await flushPendingChangesToServer();
     setIsSyncing(false);
+    if (ok) {
+      showToast('Data perangkat ini berhasil dikirim ke server untuk Laptop, iPad & HP!');
+    } else {
+      showToast('Gagal mengirim ke server. Periksa koneksi internet Anda.');
+    }
   };
 
   const handleExportBackup = () => {
@@ -574,6 +821,8 @@ export default function App() {
       teachers,
       reports,
       settings,
+      attendanceByKey,
+      attendanceNotes,
     };
     const blob = new Blob([JSON.stringify(backupObj, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -592,20 +841,24 @@ export default function App() {
         if (parsed.teachers) setTeachers(parsed.teachers);
         setReports(parsed.reports);
         if (parsed.settings) setSettings(parsed.settings);
-        
+        if (parsed.attendanceByKey) setAttendanceByKey(parsed.attendanceByKey);
+        if (parsed.attendanceNotes) setAttendanceNotes(parsed.attendanceNotes);
+
         setIsSyncing(true);
         const res = await pushFullSyncData({
           students: parsed.students,
           teachers: parsed.teachers,
           reports: parsed.reports,
           settings: parsed.settings,
+          attendance: parsed.attendanceByKey,
+          attendanceNotes: parsed.attendanceNotes,
         });
-        if (res.version) setServerVersion(res.version);
-        setLastSyncTime(new Date());
+        syncMutationResult(res);
         setIsSyncing(false);
+        showToast('Data cadangan berhasil dipulihkan & disinkronkan ke semua perangkat!');
       }
-    } catch (err) {
-      alert('Format file cadangan JSON tidak valid.');
+    } catch {
+      showToast('Format file cadangan JSON tidak valid.');
     }
   };
 
@@ -630,6 +883,8 @@ export default function App() {
         activeView={activeView}
         onChangeView={setActiveView}
         isSyncing={isSyncing}
+        serverReachable={serverReachable}
+        pendingLocalChanges={pendingLocalChanges}
         lastSyncTime={lastSyncTime}
         onOpenSyncModal={() => setIsSyncModalOpen(true)}
       />
@@ -705,6 +960,9 @@ export default function App() {
             onBackToDashboard={() => setActiveView('dashboard')}
             initialClass={processingClass}
             onUpdateSettings={handleUpdateSettings}
+            attendanceByKey={attendanceByKey}
+            attendanceNotes={attendanceNotes}
+            onUpdateAttendance={handleUpdateAttendance}
           />
         ) : (
           <>
@@ -768,12 +1026,15 @@ export default function App() {
         isOpen={isSyncModalOpen}
         onClose={() => setIsSyncModalOpen(false)}
         isSyncing={isSyncing}
+        serverReachable={serverReachable}
+        pendingLocalChanges={pendingLocalChanges}
         lastSyncTime={lastSyncTime}
         lastUpdatedByDevice={lastUpdatedByDevice}
         serverVersion={serverVersion}
         totalStudents={students.length}
         totalReports={Object.keys(reports).length}
         onManualSync={handleManualSync}
+        onPushLocalToServer={handlePushLocalToServer}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
       />

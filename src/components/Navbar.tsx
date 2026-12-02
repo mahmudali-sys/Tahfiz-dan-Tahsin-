@@ -29,6 +29,8 @@ interface NavbarProps {
   activeView?: 'dashboard' | 'pengolahan_nilai';
   onChangeView?: (view: 'dashboard' | 'pengolahan_nilai') => void;
   isSyncing?: boolean;
+  serverReachable?: boolean | null;
+  pendingLocalChanges?: boolean;
   lastSyncTime?: Date | null;
   onOpenSyncModal?: () => void;
 }
@@ -47,6 +49,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeView = 'dashboard',
   onChangeView,
   isSyncing = false,
+  serverReachable = null,
+  pendingLocalChanges = false,
   lastSyncTime,
   onOpenSyncModal,
 }) => {
@@ -126,21 +130,33 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all border shadow-xs cursor-pointer ${
                   isSyncing
                     ? 'bg-amber-50 text-amber-900 border-amber-300 animate-pulse'
+                    : serverReachable === false || pendingLocalChanges
+                    ? 'bg-rose-50 text-rose-900 border-rose-300 hover:bg-rose-100/80'
                     : 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100/90'
                 }`}
-                title="Status Sinkronisasi Cloud: Laptop, iPad & HP terhubung ke 1 basis data terpusat"
+                title="Status Sinkronisasi: Klik untuk menyinkronkan data antara Laptop, iPad & HP"
               >
                 {isSyncing ? (
                   <RefreshCw className="w-3.5 h-3.5 text-amber-700 animate-spin" />
                 ) : (
-                  <Cloud className="w-3.5 h-3.5 text-emerald-700" />
+                  <Cloud className={`w-3.5 h-3.5 ${serverReachable === false || pendingLocalChanges ? 'text-rose-600' : 'text-emerald-700'}`} />
                 )}
                 <span className="hidden sm:inline">
-                  {isSyncing ? 'Sinkronisasi...' : 'Sinkron Cloud'}
+                  {isSyncing
+                    ? 'Sinkronisasi...'
+                    : serverReachable === false
+                    ? 'Mode Lokal'
+                    : pendingLocalChanges
+                    ? 'Menunggu Sinkron'
+                    : 'Sinkron Aktif'}
                 </span>
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    isSyncing ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'
+                    isSyncing
+                      ? 'bg-amber-500'
+                      : serverReachable === false || pendingLocalChanges
+                      ? 'bg-rose-500'
+                      : 'bg-emerald-500 animate-pulse'
                   }`}
                 />
               </button>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   FileSpreadsheet, 
   Save, 
@@ -60,6 +60,13 @@ interface PengolahanNilaiViewProps {
   onBackToDashboard?: () => void;
   initialClass?: string;
   onUpdateSettings?: (newSettings: SchoolSettings) => void;
+  attendanceByKey?: Record<string, Record<string, 'H' | 'S' | 'I' | 'A'>>;
+  attendanceNotes?: Record<string, string>;
+  onUpdateAttendance?: (params: {
+    dateKey: string;
+    attendanceMap: Record<string, 'H' | 'S' | 'I' | 'A'>;
+    notesMap?: Record<string, string>;
+  }) => void;
 }
 
 export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
@@ -73,6 +80,9 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   onBackToDashboard,
   initialClass = '7B',
   onUpdateSettings,
+  attendanceByKey = {},
+  attendanceNotes: remoteAttendanceNotes = {},
+  onUpdateAttendance,
 }) => {
   // Active Sheet Tab: 'absen' | 'iqra' | 'tahfiz' | 'rapot'
   const [activeSheet, setActiveSheet] = useState<'absen' | 'iqra' | 'tahfiz' | 'rapot'>('absen');
@@ -88,13 +98,23 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
 
+  // Track student IDs with unsaved local matrix edits so remote updates refresh all other students cleanly
+  const dirtyIqraStudentsRef = useRef<Set<string>>(new Set());
+  const dirtyTahfizStudentsRef = useRef<Set<string>>(new Set());
+  const dirtyAlQuranStudentsRef = useRef<Set<string>>(new Set());
+
   // Tanggal Presensi & Modal Setoran Halaqah
   const [attendanceDate, setAttendanceDate] = useState<string>(() => getTodayIso());
   const [isAttendanceHafalanModalOpen, setIsAttendanceHafalanModalOpen] = useState<boolean>(false);
   const [modalInitialStudentId, setModalInitialStudentId] = useState<string | undefined>(undefined);
 
+  const currentAttendanceKey = `${attendanceDate}_${selectedClass}`;
+
   // Daily attendance state: studentId -> 'H' | 'S' | 'I' | 'A'
   const [attendanceData, setAttendanceData] = useState<Record<string, 'H' | 'S' | 'I' | 'A'>>(() => {
+    if (attendanceByKey[currentAttendanceKey]) {
+      return attendanceByKey[currentAttendanceKey];
+    }
     const saved = localStorage.getItem(`SMPIA9_ATTENDANCE_${selectedClass}`);
     if (saved) {
       try {
@@ -114,10 +134,48 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   const [attendanceNotes, setAttendanceNotes] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     students.forEach((s) => {
-      initial[s.id] = reports[s.id]?.adab?.generalNotes || '';
+      initial[s.id] = remoteAttendanceNotes[s.id] ?? reports[s.id]?.adab?.generalNotes ?? '';
     });
     return initial;
   });
+
+  // Keep attendance synced when date, class, or remote server state changes
+  useEffect(() => {
+    const remoteMap = attendanceByKey[currentAttendanceKey];
+    if (remoteMap) {
+      setAttendanceData((prev) => ({
+        ...prev,
+        ...remoteMap,
+      }));
+    } else {
+      const saved = localStorage.getItem(`SMPIA9_ATTENDANCE_${selectedClass}`);
+      if (saved) {
+        try {
+          setAttendanceData(JSON.parse(saved));
+          return;
+        } catch {}
+      }
+      const fallback: Record<string, 'H' | 'S' | 'I' | 'A'> = {};
+      students.forEach((s) => {
+        fallback[s.id] = 'H';
+      });
+      setAttendanceData(fallback);
+    }
+  }, [attendanceByKey, currentAttendanceKey, selectedClass, students]);
+
+  useEffect(() => {
+    setAttendanceNotes((prev) => {
+      const next = { ...prev };
+      students.forEach((s) => {
+        if (remoteAttendanceNotes[s.id] !== undefined) {
+          next[s.id] = remoteAttendanceNotes[s.id];
+        } else if (next[s.id] === undefined) {
+          next[s.id] = reports[s.id]?.adab?.generalNotes || '';
+        }
+      });
+      return next;
+    });
+  }, [remoteAttendanceNotes, reports, students]);
 
   // Filter students based on selected class and search
   const filteredStudents = useMemo(() => {
@@ -137,11 +195,17 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     return found || currentTeacher || teachers[0];
   }, [teachers, selectedClass, currentTeacher]);
 
-  // Save attendance state to localStorage whenever changed
+  // Save attendance state to localStorage + server whenever changed
   const handleAttendanceChange = (studentId: string, status: 'H' | 'S' | 'I' | 'A') => {
     setAttendanceData((prev) => {
       const updated = { ...prev, [studentId]: status };
       localStorage.setItem(`SMPIA9_ATTENDANCE_${selectedClass}`, JSON.stringify(updated));
+      if (onUpdateAttendance) {
+        onUpdateAttendance({
+          dateKey: currentAttendanceKey,
+          attendanceMap: updated,
+        });
+      }
       return updated;
     });
   };
@@ -153,15 +217,31 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     });
     setAttendanceData(updated);
     localStorage.setItem(`SMPIA9_ATTENDANCE_${selectedClass}`, JSON.stringify(updated));
-    setSaveSuccessMsg(`Seluruh ${filteredStudents.length} santri ditandai Hadir (H).`);
+    if (onUpdateAttendance) {
+      onUpdateAttendance({
+        dateKey: currentAttendanceKey,
+        attendanceMap: updated,
+      });
+    }
+    setSaveSuccessMsg(`Seluruh ${filteredStudents.length} santri ditandai Hadir (H) & disinkronkan.`);
     setTimeout(() => setSaveSuccessMsg(null), 3000);
   };
 
   const handleAttendanceNoteChange = (studentId: string, note: string) => {
-    setAttendanceNotes((prev) => ({
-      ...prev,
-      [studentId]: note,
-    }));
+    setAttendanceNotes((prev) => {
+      const updated = {
+        ...prev,
+        [studentId]: note,
+      };
+      if (onUpdateAttendance) {
+        onUpdateAttendance({
+          dateKey: currentAttendanceKey,
+          attendanceMap: attendanceData,
+          notesMap: { [studentId]: note },
+        });
+      }
+      return updated;
+    });
   };
 
   const handleSaveAttendanceAndSetoran = (params: {
@@ -171,10 +251,20 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     attendanceNote: string;
     hafalanRecord?: TahfizSurahRecord;
   }) => {
-    // 1. Update attendance
-    handleAttendanceChange(params.studentId, params.attendanceStatus);
+    // 1. Update attendance & sync to server
+    const targetKey = `${params.attendanceDate}_${selectedClass}`;
+    const updatedAtt = { ...attendanceData, [params.studentId]: params.attendanceStatus };
+    setAttendanceData(updatedAtt);
+    localStorage.setItem(`SMPIA9_ATTENDANCE_${selectedClass}`, JSON.stringify(updatedAtt));
     if (params.attendanceNote) {
-      handleAttendanceNoteChange(params.studentId, params.attendanceNote);
+      setAttendanceNotes((prev) => ({ ...prev, [params.studentId]: params.attendanceNote }));
+    }
+    if (onUpdateAttendance) {
+      onUpdateAttendance({
+        dateKey: targetKey,
+        attendanceMap: updatedAtt,
+        notesMap: params.attendanceNote ? { [params.studentId]: params.attendanceNote } : undefined,
+      });
     }
     setAttendanceDate(params.attendanceDate);
 
@@ -315,19 +405,35 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     return initial;
   });
 
-  // Keep local matrix updated when reports prop updates externally
+  // Keep local matrix updated whenever reports prop updates from cloud sync or modals
   useEffect(() => {
     setIqraMatrixData((prev) => {
       const next = { ...prev };
       students.forEach((s) => {
-        if (!next[s.id]) next[s.id] = {};
+        if (dirtyIqraStudentsRef.current.has(s.id)) return;
         const rep = reports[s.id];
         if (rep && rep.tahsin.aspects) {
+          const updatedRow: Record<string, string> = { ...(next[s.id] || {}) };
           rep.tahsin.aspects.forEach((asp) => {
-            if (next[s.id][asp.key] === undefined) {
-              next[s.id][asp.key] = asp.score ? String(asp.score) : '-';
-            }
+            updatedRow[asp.key] = asp.score ? String(asp.score) : '-';
           });
+          next[s.id] = updatedRow;
+        }
+      });
+      return next;
+    });
+
+    setIqraStatusData((prev) => {
+      const next = { ...prev };
+      students.forEach((s) => {
+        if (dirtyIqraStudentsRef.current.has(s.id)) return;
+        const rep = reports[s.id];
+        if (rep && rep.tahsin.jilidHistory) {
+          const updatedStatus: Record<number, string> = { ...(next[s.id] || {}) };
+          Object.entries(rep.tahsin.jilidHistory).forEach(([j, rec]: [string, any]) => {
+            updatedStatus[Number(j)] = rec?.status === 'Lulus (Naik Jilid)' ? `NAIK JILID ${Number(j) + 1}` : `TETAP DI JILID ${j}`;
+          });
+          next[s.id] = updatedStatus;
         }
       });
       return next;
@@ -336,14 +442,14 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     setTahfizMatrixData((prev) => {
       const next = { ...prev };
       students.forEach((s) => {
-        if (!next[s.id]) next[s.id] = {};
+        if (dirtyTahfizStudentsRef.current.has(s.id)) return;
         const rep = reports[s.id];
         if (rep && rep.tahfizRecords) {
+          const updatedRow: Record<number, string> = {};
           rep.tahfizRecords.forEach((rec) => {
-            if (next[s.id][rec.surahNumber] === undefined) {
-              next[s.id][rec.surahNumber] = rec.gradeScore ? String(rec.gradeScore) : '-';
-            }
+            updatedRow[rec.surahNumber] = rec.gradeScore ? String(rec.gradeScore) : '-';
           });
+          next[s.id] = updatedRow;
         }
       });
       return next;
@@ -352,15 +458,18 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     setAlQuranMatrixData((prev) => {
       const next = { ...prev };
       students.forEach((s) => {
-        if (!next[s.id]) {
-          const rep = reports[s.id];
-          const alq = rep?.tahsin?.alQuranExam;
-          const defaultCapaian = getAlQuranCapaianSuratAyat(s, rep?.tahsin, rep?.tahfizRecords);
+        if (dirtyAlQuranStudentsRef.current.has(s.id)) return;
+        const rep = reports[s.id];
+        if (rep) {
+          const alq = rep.tahsin?.alQuranExam;
+          const defaultCapaian = getAlQuranCapaianSuratAyat(s, rep.tahsin, rep.tahfizRecords);
           next[s.id] = {
-            tajwid: alq?.tajwidScore !== undefined ? String(alq.tajwidScore) : rep?.tahsin?.ahkamutTajwid ? String(rep.tahsin.ahkamutTajwid) : '94',
-            makhraj: alq?.makhrajScore !== undefined ? String(alq.makhrajScore) : rep?.tahsin?.makharijulHuruf ? String(rep.tahsin.makharijulHuruf) : '93',
-            kelancaran: alq?.kelancaranScore !== undefined ? String(alq.kelancaranScore) : rep?.tahsin?.fashahahTartil ? String(rep.tahsin.fashahahTartil) : '95',
-            capaianSuratAyat: alq?.surahUjian || defaultCapaian,
+            tajwid: alq?.tajwidScore !== undefined ? String(alq.tajwidScore) : rep.tahsin?.ahkamutTajwid ? String(rep.tahsin.ahkamutTajwid) : '94',
+            makhraj: alq?.makhrajScore !== undefined ? String(alq.makhrajScore) : rep.tahsin?.makharijulHuruf ? String(rep.tahsin.makharijulHuruf) : '93',
+            kelancaran: alq?.kelancaranScore !== undefined ? String(alq.kelancaranScore) : rep.tahsin?.fashahahTartil ? String(rep.tahsin.fashahahTartil) : '95',
+            capaianSuratAyat: alq?.surahUjian && !alq.surahUjian.includes("Al-A'la s.d. An-Nas") && (alq.surahUjian.includes(':') || alq.surahUjian.includes('QS.'))
+              ? alq.surahUjian
+              : defaultCapaian,
           };
         }
       });
@@ -374,6 +483,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     field: 'tajwid' | 'makhraj' | 'kelancaran' | 'capaianSuratAyat',
     value: string
   ) => {
+    dirtyAlQuranStudentsRef.current.add(studentId);
     setAlQuranMatrixData((prev) => ({
       ...prev,
       [studentId]: {
@@ -416,6 +526,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
 
   // Handlers for Nilai Iqra Matrix editing
   const handleIqraCellChange = (studentId: string, aspectId: string, value: string) => {
+    dirtyIqraStudentsRef.current.add(studentId);
     setIqraMatrixData((prev) => ({
       ...prev,
       [studentId]: {
@@ -426,6 +537,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   };
 
   const handleIqraStatusChange = (studentId: string, jilid: number, value: string) => {
+    dirtyIqraStudentsRef.current.add(studentId);
     setIqraStatusData((prev) => ({
       ...prev,
       [studentId]: {
@@ -437,6 +549,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
 
   // Handlers for Tahfiz Matrix editing
   const handleTahfizCellChange = (studentId: string, surahNumber: number, value: string) => {
+    dirtyTahfizStudentsRef.current.add(studentId);
     setTahfizMatrixData((prev) => ({
       ...prev,
       [studentId]: {
@@ -640,14 +753,19 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       };
 
       updatedBatch[student.id] = updatedReport;
-      onUpdateReport(student.id, updatedReport);
     });
+
+    dirtyIqraStudentsRef.current.clear();
+    dirtyTahfizStudentsRef.current.clear();
+    dirtyAlQuranStudentsRef.current.clear();
 
     if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
       onBatchUpdateReports(updatedBatch);
+    } else {
+      Object.entries(updatedBatch).forEach(([id, rep]) => onUpdateReport(id, rep));
     }
 
-    setSaveSuccessMsg(`Berhasil menyimpan data pengolahan nilai untuk ${filteredStudents.length} santri ke Rapot resmi & Server Cloud.`);
+    setSaveSuccessMsg(`Berhasil menyimpan data pengolahan nilai untuk ${filteredStudents.length} santri ke Rapot resmi & Server.`);
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
@@ -798,15 +916,20 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       });
 
       updatedBatch[student.id] = updatedReport;
-      onUpdateReport(student.id, updatedReport);
     });
+
+    dirtyIqraStudentsRef.current.clear();
+    dirtyTahfizStudentsRef.current.clear();
+    dirtyAlQuranStudentsRef.current.clear();
 
     if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
       onBatchUpdateReports(updatedBatch);
+    } else {
+      Object.entries(updatedBatch).forEach(([id, rep]) => onUpdateReport(id, rep));
     }
 
     setSaveSuccessMsg(
-      `Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot Resmi & Cloud!`
+      `Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot Resmi & Server!`
     );
     setTimeout(() => setSaveSuccessMsg(null), 5000);
   };
