@@ -35,6 +35,7 @@ import { QuranSimakanModal } from './QuranSimakanModal';
 import { TahfizSurahRecord } from '../types';
 import { SMPIA9_VALID_CLASSES } from '../utils/studentImporter';
 import { ALL_168_STUDENTS, STUDENTS_9C_20 } from '../data/smpia9Students168';
+import { readAndCompressLogoFile } from '../utils/imageUtils';
 
 interface AdminDashboardProps {
   students: Student[];
@@ -128,19 +129,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setSettingsForm(settings);
   }, [settings]);
 
-  const handleLogoUploadInAdmin = (e: React.ChangeEvent<HTMLInputElement>, target: 'school' | 'foundation') => {
+  const handleLogoUploadInAdmin = async (e: React.ChangeEvent<HTMLInputElement>, target: 'school' | 'foundation') => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      if (target === 'school') {
-        setSettingsForm((prev) => ({ ...prev, schoolLogo: dataUrl }));
-      } else {
-        setSettingsForm((prev) => ({ ...prev, foundationLogo: dataUrl }));
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const dataUrl = await readAndCompressLogoFile(file);
+      const nextSettings: SchoolSettings =
+        target === 'school'
+          ? { ...settingsForm, schoolLogo: dataUrl }
+          : { ...settingsForm, foundationLogo: dataUrl };
+      setSettingsForm(nextSettings);
+      onUpdateSettings(nextSettings);
+    } catch {}
   };
 
   // Filter students
@@ -1007,7 +1007,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {settingsForm.schoolLogo && (
                       <button
                         type="button"
-                        onClick={() => setSettingsForm({ ...settingsForm, schoolLogo: undefined })}
+                        onClick={() => {
+                          const updated = { ...settingsForm, schoolLogo: undefined };
+                          setSettingsForm(updated);
+                          onUpdateSettings(updated);
+                        }}
                         className="text-[11px] text-rose-600 hover:underline cursor-pointer"
                       >
                         Reset ke Al-Azhar
@@ -1060,7 +1064,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {settingsForm.foundationLogo && (
                       <button
                         type="button"
-                        onClick={() => setSettingsForm({ ...settingsForm, foundationLogo: undefined })}
+                        onClick={() => {
+                          const updated = { ...settingsForm, foundationLogo: undefined };
+                          setSettingsForm(updated);
+                          onUpdateSettings(updated);
+                        }}
                         className="text-[11px] text-rose-600 hover:underline cursor-pointer"
                       >
                         Reset ke YPIA
@@ -1228,9 +1236,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <RapotPreviewModal
           isOpen={!!previewReport}
           onClose={() => setPreviewReport(null)}
-          reportData={previewReport}
+          reportData={reports[previewReport.student.id] || previewReport}
           settings={settings}
-          teacherName={teachers.find((t) => t.id === previewReport.student.teacherId)?.name}
+          teacherName={teachers.find((t) => t.id === (reports[previewReport.student.id] || previewReport).student.teacherId)?.name}
           onUpdateSettings={onUpdateSettings}
           onUpdateReport={(studentId, updatedReport) => {
             onUpdateReport(studentId, updatedReport);

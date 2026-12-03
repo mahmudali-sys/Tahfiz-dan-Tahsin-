@@ -702,7 +702,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         <RapotPreviewModal
           isOpen={!!selectedStudentForPreview}
           onClose={() => setSelectedStudentForPreview(null)}
-          reportData={selectedStudentForPreview}
+          reportData={reports[selectedStudentForPreview.student.id] || selectedStudentForPreview}
           settings={settings}
           teacherName={currentTeacher.name}
           onUpdateSettings={onUpdateSettings}

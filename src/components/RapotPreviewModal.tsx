@@ -17,6 +17,7 @@ import {
 import { IQRO_AMM_JILID_DATA } from '../data/iqroData';
 import { generateRapotPDF, isClassWithoutIqro } from '../utils/pdfGenerator';
 import { SertifikatTahfizModal } from './SertifikatTahfizModal';
+import { readAndCompressLogoFile } from '../utils/imageUtils';
 
 interface RapotPreviewModalProps {
   isOpen: boolean;
@@ -220,19 +221,17 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
     setFoundationLogoDraft(settings.foundationLogo || '');
   }, [settings.schoolLogo, settings.foundationLogo, isOpen]);
 
-  const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'school' | 'foundation') => {
+  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'school' | 'foundation') => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
+    try {
+      const dataUrl = await readAndCompressLogoFile(file);
       if (target === 'school') {
         setSchoolLogoDraft(dataUrl);
       } else {
         setFoundationLogoDraft(dataUrl);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {}
   };
 
   const handleSaveLogos = () => {

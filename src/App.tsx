@@ -60,23 +60,10 @@ export default function App() {
     if (!saved) return INITIAL_STUDENTS;
     try {
       const parsed: Student[] = JSON.parse(saved);
-      const count9C = parsed.filter((s) => s.className === '9C').length;
-      const first9C = parsed.find((s) => s.className === '9C');
-      const needs9CUpdate = !first9C || first9C.name !== 'Ahmad Zuhal' || count9C < 20 || parsed.length < 168;
-
-      if (needs9CUpdate) {
-        const non9C = parsed.filter((s) => s.className !== '9C');
-        const existingMap = new Map(non9C.map((s) => [s.id, s]));
-        const merged = [...non9C];
-        INITIAL_STUDENTS.forEach((s) => {
-          if (s.className === '9C' || !existingMap.has(s.id)) {
-            merged.push(s);
-          }
-        });
-        localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(merged));
-        return merged;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
       }
-      return parsed;
+      return INITIAL_STUDENTS;
     } catch {
       return INITIAL_STUDENTS;
     }
@@ -91,17 +78,19 @@ export default function App() {
     const saved = localStorage.getItem(STORAGE_KEYS.REPORTS);
     try {
       const existing = saved ? JSON.parse(saved) : {};
-      const merged = { ...INITIAL_REPORTS, ...existing };
-      INITIAL_STUDENTS.filter((s) => s.className === '9C').forEach((s) => {
-        if (merged[s.id]) {
-          merged[s.id] = {
-            ...merged[s.id],
-            student: s,
-          };
-        } else {
-          merged[s.id] = INITIAL_REPORTS[s.id];
-        }
-      });
+      const merged: Record<string, StudentReportData> = { ...INITIAL_REPORTS, ...existing };
+      const savedStudentsRaw = localStorage.getItem(STORAGE_KEYS.STUDENTS);
+      if (savedStudentsRaw) {
+        const parsedStudents: Student[] = JSON.parse(savedStudentsRaw);
+        parsedStudents.forEach((s) => {
+          if (merged[s.id]) {
+            merged[s.id] = {
+              ...merged[s.id],
+              student: s,
+            };
+          }
+        });
+      }
       return merged;
     } catch {
       return INITIAL_REPORTS;
@@ -110,7 +99,16 @@ export default function App() {
 
   const [settings, setSettings] = useState<SchoolSettings>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-    const parsed = saved ? JSON.parse(saved) : INITIAL_SCHOOL_SETTINGS;
+    const legacySaved = localStorage.getItem('SMPIA9_SCHOOL_SETTINGS');
+    let parsed: SchoolSettings = { ...INITIAL_SCHOOL_SETTINGS };
+    try {
+      if (saved) parsed = JSON.parse(saved);
+      if (legacySaved) {
+        const legacy = JSON.parse(legacySaved);
+        if (!parsed.schoolLogo && legacy.schoolLogo) parsed.schoolLogo = legacy.schoolLogo;
+        if (!parsed.foundationLogo && legacy.foundationLogo) parsed.foundationLogo = legacy.foundationLogo;
+      }
+    } catch {}
     if (!parsed.principalName || parsed.principalName !== 'Andi Krisdianto, S.Pd.I') {
       parsed.principalName = 'Andi Krisdianto, S.Pd.I';
       parsed.principalNip = '19760812 200212 1 003';
@@ -266,7 +264,18 @@ export default function App() {
       setTeachers(serverData.teachers);
     }
     if (serverData.reports && Object.keys(serverData.reports).length > 0) {
-      setReports(serverData.reports);
+      const syncedReports = { ...serverData.reports };
+      if (serverData.students && serverData.students.length > 0) {
+        serverData.students.forEach((s) => {
+          if (syncedReports[s.id]) {
+            syncedReports[s.id] = {
+              ...syncedReports[s.id],
+              student: s,
+            };
+          }
+        });
+      }
+      setReports(syncedReports);
     }
     if (serverData.settings) {
       const nextSettings = { ...serverData.settings };
@@ -349,6 +358,9 @@ export default function App() {
         pendingSyncRef.current ||
         serverVersionRef.current > 1 ||
         snap.students.length !== INITIAL_STUDENTS.length ||
+        JSON.stringify(snap.students) !== JSON.stringify(INITIAL_STUDENTS) ||
+        JSON.stringify(snap.teachers) !== JSON.stringify(INITIAL_TEACHERS) ||
+        JSON.stringify(snap.settings) !== JSON.stringify(INITIAL_SCHOOL_SETTINGS) ||
         Object.keys(snap.attendanceByKey).length > 0 ||
         Object.keys(snap.reports).length !== Object.keys(INITIAL_REPORTS).length ||
         JSON.stringify(snap.reports) !== JSON.stringify(INITIAL_REPORTS);
@@ -483,7 +495,11 @@ export default function App() {
   }, [reports]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+    try {
+      const serialized = JSON.stringify(settings);
+      localStorage.setItem(STORAGE_KEYS.SETTINGS, serialized);
+      localStorage.setItem('SMPIA9_SCHOOL_SETTINGS', serialized);
+    } catch {}
   }, [settings]);
 
   useEffect(() => {

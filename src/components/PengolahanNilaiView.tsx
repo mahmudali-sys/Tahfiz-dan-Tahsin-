@@ -2253,7 +2253,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         <RapotPreviewModal
           isOpen={!!previewStudentReport}
           onClose={() => setPreviewStudentReport(null)}
-          reportData={previewStudentReport}
+          reportData={reports[previewStudentReport.student.id] || previewStudentReport}
           settings={settings}
           teacherName={currentTeacher?.name || teachers[0]?.name || 'Ustadz Pembimbing'}
           onUpdateSettings={onUpdateSettings}

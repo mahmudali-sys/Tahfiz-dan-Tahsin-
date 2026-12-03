@@ -117,31 +117,29 @@ function getDatabase(): SchoolDatabase {
       const fileData = fs.readFileSync(DB_FILE, "utf-8");
       const parsed = JSON.parse(fileData);
       if (parsed && parsed.students && parsed.reports) {
-        const count9C = parsed.students.filter((s: any) => s.className === '9C').length;
-        const first9C = parsed.students.find((s: any) => s.className === '9C');
-        const needsUpdate = !first9C || first9C.name !== 'Ahmad Zuhal' || count9C < 20 || parsed.students.length < 168;
-
         if (!parsed.instanceId) {
           parsed.instanceId = SERVER_INSTANCE_ID;
         }
         if (!parsed.attendance) parsed.attendance = {};
         if (!parsed.attendanceNotes) parsed.attendanceNotes = {};
 
-        if (needsUpdate) {
-          // Merge missing students and update 9C with official names and NISN
-          const non9C = parsed.students.filter((s: any) => s.className !== '9C');
-          const students9C = INITIAL_STUDENTS.filter((s) => s.className === '9C');
-          parsed.students = [...non9C, ...students9C];
-          parsed.reports = { ...INITIAL_REPORTS, ...parsed.reports };
-          students9C.forEach((s) => {
-            if (parsed.reports[s.id]) {
-              parsed.reports[s.id].student = s;
-            }
-          });
-          parsed.version = (parsed.version || 1) + 1;
-          parsed.lastUpdated = new Date().toISOString();
-          parsed.updatedByDevice = "System Sync (Rombel 9C Official Names Update)";
-          saveDatabaseToFile(parsed);
+        // Only backfill missing students from initial seed if DB has none for 9C; never overwrite user-edited names
+        const hasAny9C = parsed.students.some((s: any) => s.className === '9C');
+        if (!hasAny9C) {
+          const existingIds = new Set(parsed.students.map((s: any) => s.id));
+          const missing9C = INITIAL_STUDENTS.filter((s) => s.className === '9C' && !existingIds.has(s.id));
+          if (missing9C.length > 0) {
+            parsed.students = [...parsed.students, ...missing9C];
+            missing9C.forEach((s) => {
+              if (!parsed.reports[s.id] && INITIAL_REPORTS[s.id]) {
+                parsed.reports[s.id] = INITIAL_REPORTS[s.id];
+              }
+            });
+            parsed.version = (parsed.version || 1) + 1;
+            parsed.lastUpdated = new Date().toISOString();
+            parsed.updatedByDevice = "System Sync (Inisialisasi 9C)";
+            saveDatabaseToFile(parsed);
+          }
         }
         dbCache = parsed;
         return dbCache!;
