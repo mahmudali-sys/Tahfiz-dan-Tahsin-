@@ -5,6 +5,7 @@ import {
   CheckCircle2, 
   Cloud, 
   Laptop, 
+  Monitor,
   Tablet, 
   Smartphone, 
   Download, 
@@ -17,7 +18,7 @@ import {
   Link as LinkIcon,
   ArrowUpCircle
 } from 'lucide-react';
-import { detectDeviceName } from '../services/syncService';
+import { ConnectedDevicesMap, DeviceCategory } from '../services/syncService';
 
 interface SyncStatusModalProps {
   isOpen: boolean;
@@ -30,6 +31,9 @@ interface SyncStatusModalProps {
   serverVersion: number;
   totalStudents: number;
   totalReports: number;
+  connectedDevices?: ConnectedDevicesMap | null;
+  currentDeviceCategory: DeviceCategory;
+  onSelectDeviceCategory: (category: DeviceCategory) => void;
   onManualSync: () => Promise<void>;
   onPushLocalToServer: () => Promise<void>;
   onExportBackup: () => void;
@@ -47,6 +51,9 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
   serverVersion,
   totalStudents,
   totalReports,
+  connectedDevices,
+  currentDeviceCategory,
+  onSelectDeviceCategory,
   onManualSync,
   onPushLocalToServer,
   onExportBackup,
@@ -54,7 +61,6 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
 }) => {
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
-  const currentDevice = detectDeviceName();
   const currentOriginUrl = typeof window !== 'undefined' ? window.location.origin : '';
 
   if (!isOpen) return null;
@@ -65,7 +71,7 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2500);
     } catch {
-      setImportStatus('Salin link dari address bar browser Anda untuk dibuka di HP/iPad.');
+      setImportStatus('Salin link dari address bar browser Anda untuk dibuka di Laptop, Komputer, iPad & HP.');
       setTimeout(() => setImportStatus(null), 3500);
     }
   };
@@ -92,17 +98,35 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
     if (!date) return 'Belum pernah';
     const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
     if (diffSec < 10) return 'Baru saja';
-    if (diffSec < 60) return `${diffSec} detik yang lalu`;
+    if (diffSec < 60) return `${diffSec} detik lalu`;
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin} menit yang lalu`;
+    if (diffMin < 60) return `${diffMin} menit lalu`;
     return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const formatIsoAgo = (iso?: string) => {
+    if (!iso) return 'Belum terhubung';
+    const parsed = new Date(iso);
+    if (isNaN(parsed.getTime())) return 'Belum terhubung';
+    return formatTimeAgo(parsed);
   };
 
   const isConnected = serverReachable === true;
 
+  const deviceCards: {
+    key: DeviceCategory;
+    title: string;
+    icon: React.ReactNode;
+  }[] = [
+    { key: 'laptop', title: 'Laptop', icon: <Laptop className="w-5 h-5 text-emerald-700" /> },
+    { key: 'komputer', title: 'Komputer (PC)', icon: <Monitor className="w-5 h-5 text-emerald-700" /> },
+    { key: 'ipad', title: 'iPad / Tablet', icon: <Tablet className="w-5 h-5 text-emerald-700" /> },
+    { key: 'hp', title: 'HP (Ponsel)', icon: <Smartphone className="w-5 h-5 text-emerald-700" /> },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200 animate-in fade-in zoom-in duration-200 max-h-[92vh] flex flex-col">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border border-slate-200 animate-in fade-in zoom-in duration-200 max-h-[92vh] flex flex-col">
         
         {/* Header */}
         <div className="bg-gradient-to-r from-emerald-800 via-emerald-900 to-slate-900 p-6 text-white relative shrink-0">
@@ -124,12 +148,12 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
                     ? 'bg-emerald-400/20 text-emerald-300 border-emerald-400/30'
                     : 'bg-amber-400/20 text-amber-200 border-amber-400/30'
                 }`}>
-                  {isConnected ? 'Sinkronisasi Real-Time Aktif' : 'Koneksi Server Terputus / Offline'}
+                  {isConnected ? 'Sinkronisasi Cloud Real-Time Aktif' : 'Koneksi Server Terputus / Offline'}
                 </span>
                 <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></span>
               </div>
               <h2 className="text-xl font-bold text-white mt-1">
-                Sinkronkan Laptop, iPad & HP
+                Sinkronkan Laptop, Komputer, iPad & HP
               </h2>
             </div>
           </div>
@@ -145,7 +169,7 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
               <div className="leading-relaxed">
                 <strong>Server sinkronisasi belum terjangkau dari perangkat ini.</strong>
                 <p className="mt-1">
-                  Perubahan sementara disimpan di perangkat ini. Pastikan koneksi internet aktif atau gunakan tombol <strong>Cadangkan / Pulihkan Data</strong> jika ingin memindahkan data manual antar perangkat.
+                  Perubahan sementara disimpan di perangkat ini. Pastikan koneksi internet aktif atau gunakan tombol <strong>Cadangkan / Pulihkan Data</strong> untuk memindahkan data antar perangkat.
                 </p>
               </div>
             </div>
@@ -165,90 +189,80 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
             </div>
           )}
 
-          {/* Multi-Device Visual Indicators */}
+          {/* Multi-Device Visual Indicators (4 Perangkat: Laptop, Komputer, iPad, HP) */}
           <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
-            <div className="text-xs font-bold text-slate-700 mb-3 flex items-center justify-between">
-              <span>Status Perangkat:</span>
+            <div className="text-xs font-bold text-slate-700 mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span>Status 4 Perangkat Terhubung (Klik kartu untuk menandai perangkat ini):</span>
               <span className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
                 isConnected
                   ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
                   : 'text-amber-700 bg-amber-50 border-amber-200'
               }`}>
-                {isConnected ? 'Terhubung ke Server Pusat' : 'Penyimpanan Lokal'}
+                {isConnected ? 'Terhubung ke Cloud Server' : 'Penyimpanan Lokal'}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center">
-              {/* Laptop */}
-              <div className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
-                currentDevice.includes('Laptop') || currentDevice.includes('PC')
-                  ? 'bg-emerald-50 border-emerald-400 shadow-xs'
-                  : 'bg-white border-slate-200 text-slate-600'
-              }`}>
-                <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700">
-                  <Laptop className="w-5 h-5 text-emerald-700" />
-                </div>
-                <div className="text-xs font-bold text-slate-800">Laptop / PC</div>
-                <div className={`text-[10px] font-medium flex items-center gap-1 ${isConnected ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>{isConnected ? 'Siap Sinkron' : 'Lokal'}</span>
-                </div>
-                {(currentDevice.includes('Laptop') || currentDevice.includes('PC')) && (
-                  <span className="text-[9px] bg-emerald-700 text-white px-1.5 py-0.2 rounded font-bold">
-                    Perangkat Ini
-                  </span>
-                )}
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+              {deviceCards.map((card) => {
+                const isThisDevice = currentDeviceCategory === card.key;
+                const presence = connectedDevices?.[card.key];
+                const hasEverSynced = Boolean(presence?.lastSeen);
+                const isLiveOnline = Boolean(presence && presence.activeStreams > 0);
 
-              {/* iPad / Tablet */}
-              <div className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
-                currentDevice.includes('iPad') || currentDevice.includes('Tablet')
-                  ? 'bg-emerald-50 border-emerald-400 shadow-xs'
-                  : 'bg-white border-slate-200 text-slate-600'
-              }`}>
-                <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700">
-                  <Tablet className="w-5 h-5 text-emerald-700" />
-                </div>
-                <div className="text-xs font-bold text-slate-800">iPad / Tablet</div>
-                <div className={`text-[10px] font-medium flex items-center gap-1 ${isConnected ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>{isConnected ? 'Siap Sinkron' : 'Lokal'}</span>
-                </div>
-                {(currentDevice.includes('iPad') || currentDevice.includes('Tablet')) && (
-                  <span className="text-[9px] bg-emerald-700 text-white px-1.5 py-0.2 rounded font-bold">
-                    Perangkat Ini
-                  </span>
-                )}
-              </div>
-
-              {/* HP */}
-              <div className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all ${
-                currentDevice.includes('HP') || currentDevice.includes('Smartphone')
-                  ? 'bg-emerald-50 border-emerald-400 shadow-xs'
-                  : 'bg-white border-slate-200 text-slate-600'
-              }`}>
-                <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700">
-                  <Smartphone className="w-5 h-5 text-emerald-700" />
-                </div>
-                <div className="text-xs font-bold text-slate-800">HP (Ponsel)</div>
-                <div className={`text-[10px] font-medium flex items-center gap-1 ${isConnected ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>{isConnected ? 'Siap Sinkron' : 'Lokal'}</span>
-                </div>
-                {(currentDevice.includes('HP') || currentDevice.includes('Smartphone')) && (
-                  <span className="text-[9px] bg-emerald-700 text-white px-1.5 py-0.2 rounded font-bold">
-                    Perangkat Ini
-                  </span>
-                )}
-              </div>
+                return (
+                  <button
+                    key={card.key}
+                    type="button"
+                    onClick={() => onSelectDeviceCategory(card.key)}
+                    className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-all cursor-pointer ${
+                      isThisDevice
+                        ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-400 shadow-xs'
+                        : hasEverSynced
+                        ? 'bg-white border-emerald-200 hover:border-emerald-300 text-slate-700'
+                        : 'bg-white border-slate-200 hover:border-slate-300 text-slate-600'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 relative">
+                      {card.icon}
+                      {(isLiveOnline || (isThisDevice && isConnected)) && (
+                        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span>
+                      )}
+                    </div>
+                    <div className="text-xs font-bold text-slate-800">{card.title}</div>
+                    <div className={`text-[10px] font-medium flex items-center gap-1 ${
+                      isThisDevice && isConnected
+                        ? 'text-emerald-700'
+                        : hasEverSynced
+                        ? 'text-emerald-600'
+                        : 'text-slate-400'
+                    }`}>
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      <span className="truncate max-w-[100px]">
+                        {isThisDevice
+                          ? isConnected ? 'Aktif (Ini)' : 'Lokal (Ini)'
+                          : isLiveOnline
+                          ? 'Online Live'
+                          : hasEverSynced
+                          ? formatIsoAgo(presence?.lastSeen)
+                          : 'Siap Sinkron'}
+                      </span>
+                    </div>
+                    {isThisDevice && (
+                      <span className="text-[9px] bg-emerald-700 text-white px-1.5 py-0.2 rounded font-bold">
+                        Perangkat Ini
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Same-URL Check Box (Critical so Laptop, HP, and iPad hit the exact same server) */}
+          {/* Same-URL Check Box */}
           <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950 space-y-2">
             <div className="flex items-center gap-1.5 font-bold text-blue-900">
               <LinkIcon className="w-3.5 h-3.5" />
-              <span>Link Aplikasi Aktif (Harus Sama di Laptop, iPad & HP):</span>
+              <span>Link Aplikasi Cloud Aktif (Buka Link yang Sama di Laptop, Komputer, iPad & HP):</span>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -267,7 +281,7 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-blue-800 leading-relaxed">
-              Pastikan <strong>Laptop, iPad, dan HP</strong> membuka alamat link yang <strong>sama persis</strong> di atas agar perubahan nilai, absensi, dan rapot langsung tersinkron otomatis.
+              Pastikan <strong>Laptop, Komputer, iPad, dan HP</strong> membuka alamat link yang <strong>sama persis</strong> di atas agar perubahan nilai, absensi, dan rapot langsung tersinkron otomatis secara real-time.
             </p>
           </div>
 
@@ -304,7 +318,7 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
           <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Jika data di perangkat ini lebih baru dan belum muncul di perangkat lain, klik <strong>Kirim Data Perangkat Ini</strong>. Di perangkat lainnya (HP/iPad), klik <strong>Tarik Data Terbaru</strong>.
+              Setiap kali Anda menyimpan nilai di <strong>Laptop</strong> atau <strong>Komputer</strong>, data langsung terkirim ke cloud server sehingga <strong>iPad</strong> dan <strong>HP</strong> otomatis ikut terbarui dalam hitungan detik.
             </p>
           </div>
 

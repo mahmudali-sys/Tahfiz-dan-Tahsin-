@@ -1,5 +1,16 @@
 import { Student, Teacher, StudentReportData, SchoolSettings } from '../types';
 
+export type DeviceCategory = 'laptop' | 'komputer' | 'ipad' | 'hp';
+
+export interface DevicePresence {
+  type: DeviceCategory;
+  label: string;
+  lastSeen: string;
+  activeStreams: number;
+}
+
+export type ConnectedDevicesMap = Record<DeviceCategory, DevicePresence>;
+
 export interface SyncStatus {
   version: number;
   lastUpdated: string;
@@ -8,6 +19,7 @@ export interface SyncStatus {
   studentsCount: number;
   reportsCount: number;
   isInitialSeed?: boolean;
+  connectedDevices?: ConnectedDevicesMap;
 }
 
 export interface FullSyncData {
@@ -16,6 +28,7 @@ export interface FullSyncData {
   updatedByDevice?: string;
   instanceId?: string;
   isInitialSeed?: boolean;
+  connectedDevices?: ConnectedDevicesMap;
   students: Student[];
   teachers: Teacher[];
   reports: Record<string, StudentReportData>;
@@ -32,16 +45,58 @@ export interface SyncMutationResult {
   updatedCount?: number;
 }
 
-export function detectDeviceName(): string {
-  if (typeof window === 'undefined') return 'Server';
+const DEVICE_CATEGORY_STORAGE_KEY = 'smpia9_device_category_v1';
+
+export function autoDetectDeviceCategory(): DeviceCategory {
+  if (typeof window === 'undefined') return 'komputer';
   const ua = navigator.userAgent;
   const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (isIPad) return 'iPad';
-  if (/Tablet|Android(?!.*Mobile)/i.test(ua)) return 'Tablet';
-  if (/iPhone|Android.*Mobile|Mobile/i.test(ua)) return 'HP (Smartphone)';
-  if (/Macintosh|Mac OS X/i.test(ua)) return 'Laptop (Mac)';
-  if (/Windows/i.test(ua)) return 'Laptop/PC (Windows)';
-  return 'Laptop/PC';
+  if (isIPad || /Tablet|Android(?!.*Mobile)/i.test(ua)) return 'ipad';
+  if (/iPhone|Android.*Mobile|Mobile/i.test(ua)) return 'hp';
+  // Large external desktop screen without touch is often Komputer; otherwise Laptop default
+  if (window.screen && window.screen.width >= 1920 && navigator.maxTouchPoints === 0 && !/Macintosh/i.test(ua)) {
+    return 'komputer';
+  }
+  return 'laptop';
+}
+
+export function getDeviceCategory(): DeviceCategory {
+  if (typeof window === 'undefined') return 'komputer';
+  try {
+    const saved = localStorage.getItem(DEVICE_CATEGORY_STORAGE_KEY) as DeviceCategory | null;
+    if (saved && ['laptop', 'komputer', 'ipad', 'hp'].includes(saved)) {
+      return saved;
+    }
+  } catch {}
+  return autoDetectDeviceCategory();
+}
+
+export function setDeviceCategory(category: DeviceCategory): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(DEVICE_CATEGORY_STORAGE_KEY, category);
+  } catch {}
+}
+
+export function detectDeviceName(): string {
+  if (typeof window === 'undefined') return 'Server';
+  const category = getDeviceCategory();
+  switch (category) {
+    case 'laptop':
+      return 'Laptop';
+    case 'komputer':
+      return 'Komputer (PC)';
+    case 'ipad':
+      return 'iPad / Tablet';
+    case 'hp':
+      return 'HP (Ponsel)';
+  }
+}
+
+function getDeviceQueryParams(): string {
+  const deviceType = getDeviceCategory();
+  const deviceLabel = encodeURIComponent(detectDeviceName());
+  return `deviceType=${deviceType}&deviceLabel=${deviceLabel}`;
 }
 
 /**
@@ -53,7 +108,7 @@ export async function fetchServerData(): Promise<FullSyncData | null> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
 
-    const res = await fetch(`/api/sync?_t=${Date.now()}`, {
+    const res = await fetch(`/api/sync?${getDeviceQueryParams()}&_t=${Date.now()}`, {
       method: 'GET',
       cache: 'no-store',
       headers: {
@@ -94,7 +149,7 @@ export async function checkServerStatus(): Promise<SyncStatus | null> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4500);
 
-    const res = await fetch(`/api/sync/status?_t=${Date.now()}`, {
+    const res = await fetch(`/api/sync/status?${getDeviceQueryParams()}&_t=${Date.now()}`, {
       method: 'GET',
       cache: 'no-store',
       headers: {
@@ -118,11 +173,12 @@ export async function checkServerStatus(): Promise<SyncStatus | null> {
 }
 
 /**
- * Subscribe to real-time SSE stream for instant updates (< 1 second) across Laptop, iPad, and HP
+ * Subscribe to real-time SSE stream for instant updates (< 1 second) across Laptop, Komputer, iPad, and HP
  */
 export function subscribeToSyncStream(
   onSyncEvent: (status: SyncStatus) => void,
-  onStatusChange?: (connected: boolean) => void
+  onStatusChange?: (connected: boolean) => void,
+  onPresenceEvent?: (devices: ConnectedDevicesMap) => void
 ): () => void {
   if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
     return () => {};
@@ -132,7 +188,7 @@ export function subscribeToSyncStream(
   let closed = false;
 
   try {
-    es = new EventSource(`/api/sync/stream?_t=${Date.now()}`);
+    es = new EventSource(`/api/sync/stream?${getDeviceQueryParams()}&_t=${Date.now()}`);
 
     es.onopen = () => {
       if (!closed && onStatusChange) onStatusChange(true);
@@ -143,6 +199,18 @@ export function subscribeToSyncStream(
       try {
         const parsed = JSON.parse(evt.data) as SyncStatus;
         onSyncEvent(parsed);
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+
+    es.addEventListener('presence', (evt: MessageEvent) => {
+      if (closed || !onPresenceEvent) return;
+      try {
+        const parsed = JSON.parse(evt.data) as { connectedDevices?: ConnectedDevicesMap };
+        if (parsed.connectedDevices) {
+          onPresenceEvent(parsed.connectedDevices);
+        }
       } catch {
         // ignore malformed chunk
       }
@@ -182,6 +250,7 @@ export async function pushFullSyncData(payload: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...payload,
+        deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
       }),
     });
@@ -209,6 +278,7 @@ export async function pushSingleReport(
       body: JSON.stringify({
         studentId,
         report,
+        deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
       }),
     });
@@ -234,6 +304,7 @@ export async function pushBatchReports(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         reports,
+        deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
       }),
     });
@@ -261,6 +332,7 @@ export async function pushAttendanceSync(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...params,
+        deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
       }),
     });

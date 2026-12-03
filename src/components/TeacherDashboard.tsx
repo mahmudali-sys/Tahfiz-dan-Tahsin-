@@ -92,14 +92,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         teacherName: currentTeacher.name,
       });
       updatedBatch[student.id] = updated;
-      onUpdateReport(student.id, updated);
     });
 
     if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
       onBatchUpdateReports(updatedBatch);
+    } else {
+      Object.entries(updatedBatch).forEach(([id, rep]) => onUpdateReport(id, rep));
     }
 
-    setExcelToast(`Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot!`);
+    setExcelToast(`Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot & Server!`);
     setTimeout(() => setExcelToast(null), 5000);
   };
 

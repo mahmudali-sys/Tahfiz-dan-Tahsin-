@@ -23,6 +23,10 @@ import {
   pushResetDatabase,
   subscribeToSyncStream,
   detectDeviceName,
+  getDeviceCategory,
+  setDeviceCategory,
+  DeviceCategory,
+  ConnectedDevicesMap,
   SyncStatus,
   FullSyncData,
   SyncMutationResult,
@@ -146,7 +150,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<'dashboard' | 'pengolahan_nilai'>('dashboard');
   const [processingClass, setProcessingClass] = useState<string>('7B');
 
-  // Multi-Device Cloud Sync State (Laptop, iPad, HP)
+  // Multi-Device Cloud Sync State (Laptop, Komputer, iPad, HP)
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [serverReachable, setServerReachable] = useState<boolean | null>(null);
   const [pendingLocalChanges, setPendingLocalChanges] = useState<boolean>(() => {
@@ -154,6 +158,8 @@ export default function App() {
   });
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
   const [lastUpdatedByDevice, setLastUpdatedByDevice] = useState<string>('');
+  const [connectedDevices, setConnectedDevices] = useState<ConnectedDevicesMap | null>(null);
+  const [currentDeviceCategory, setCurrentDeviceCategory] = useState<DeviceCategory>(() => getDeviceCategory());
   const [serverVersion, setServerVersion] = useState<number>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SERVER_VERSION);
     return saved ? parseInt(saved, 10) || 0 : 0;
@@ -282,6 +288,9 @@ export default function App() {
       instanceId: serverData.instanceId,
       updatedByDevice: serverData.updatedByDevice,
     });
+    if (serverData.connectedDevices) {
+      setConnectedDevices(serverData.connectedDevices);
+    }
     setPendingLocalChanges(false);
     setServerReachable(true);
     setLastSyncTime(new Date());
@@ -335,9 +344,18 @@ export default function App() {
 
       setServerReachable(true);
 
-      // If this device had unpushed offline edits and the server is still on fresh seed,
-      // promote this device's edits to the server so nothing gets lost!
-      if (pendingSyncRef.current && serverData.isInitialSeed) {
+      const snap = latestSnapshotRef.current;
+      const hasLocalEdits =
+        pendingSyncRef.current ||
+        serverVersionRef.current > 1 ||
+        snap.students.length !== INITIAL_STUDENTS.length ||
+        Object.keys(snap.attendanceByKey).length > 0 ||
+        Object.keys(snap.reports).length !== Object.keys(INITIAL_REPORTS).length ||
+        JSON.stringify(snap.reports) !== JSON.stringify(INITIAL_REPORTS);
+
+      // If this device has existing edits and the server restarted at fresh seed,
+      // promote this device's data to the server so nothing gets lost!
+      if (serverData.isInitialSeed && hasLocalEdits) {
         await flushPendingChangesToServer();
         return true;
       }
@@ -361,6 +379,9 @@ export default function App() {
 
     const handlePotentialRemoteChange = async (status: SyncStatus) => {
       setServerReachable(true);
+      if (status.connectedDevices) {
+        setConnectedDevices(status.connectedDevices);
+      }
 
       if (pendingSyncRef.current && status.isInitialSeed) {
         await flushPendingChangesToServer();
@@ -405,6 +426,9 @@ export default function App() {
         if (connected) {
           setServerReachable(true);
         }
+      },
+      (devices) => {
+        setConnectedDevices(devices);
       }
     );
 
@@ -801,16 +825,26 @@ export default function App() {
     }
   };
 
-  // Force push this device's data to server so HP/iPad/Laptop pull from it
+  // Force push this device's data to server so Laptop/Komputer/iPad/HP pull from it
   const handlePushLocalToServer = async () => {
     setIsSyncing(true);
     const ok = await flushPendingChangesToServer();
     setIsSyncing(false);
     if (ok) {
-      showToast('Data perangkat ini berhasil dikirim ke server untuk Laptop, iPad & HP!');
+      showToast('Data perangkat ini berhasil dikirim ke server untuk Laptop, Komputer, iPad & HP!');
     } else {
       showToast('Gagal mengirim ke server. Periksa koneksi internet Anda.');
     }
+  };
+
+  const handleChangeDeviceCategory = async (category: DeviceCategory) => {
+    setDeviceCategory(category);
+    setCurrentDeviceCategory(category);
+    const status = await checkServerStatus();
+    if (status?.connectedDevices) {
+      setConnectedDevices(status.connectedDevices);
+    }
+    showToast(`Perangkat ini ditandai sebagai: ${detectDeviceName()}`);
   };
 
   const handleExportBackup = () => {
@@ -934,7 +968,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 text-emerald-900 font-bold hover:underline cursor-pointer"
             >
               <Cloud className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Sinkron HP, iPad & Laptop</span>
+              <span>Sinkron Laptop, Komputer, iPad & HP</span>
             </button>
             <span className="hidden sm:inline text-slate-300">|</span>
             <div className="hidden sm:flex items-center gap-2 text-slate-500 font-medium">
@@ -1033,6 +1067,9 @@ export default function App() {
         serverVersion={serverVersion}
         totalStudents={students.length}
         totalReports={Object.keys(reports).length}
+        connectedDevices={connectedDevices}
+        currentDeviceCategory={currentDeviceCategory}
+        onSelectDeviceCategory={handleChangeDeviceCategory}
         onManualSync={handleManualSync}
         onPushLocalToServer={handlePushLocalToServer}
         onExportBackup={handleExportBackup}
@@ -1056,7 +1093,7 @@ export default function App() {
               onClick={() => setIsSyncModalOpen(true)}
               className="text-emerald-700 hover:underline font-semibold cursor-pointer"
             >
-              Sinkronisasi Cloud Aktif (Laptop, iPad, HP)
+              Sinkronisasi Cloud Aktif (Laptop, Komputer, iPad, HP)
             </button>
           </p>
         </div>

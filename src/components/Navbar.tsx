@@ -134,7 +134,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     ? 'bg-rose-50 text-rose-900 border-rose-300 hover:bg-rose-100/80'
                     : 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100/90'
                 }`}
-                title="Status Sinkronisasi: Klik untuk menyinkronkan data antara Laptop, iPad & HP"
+                title="Status Sinkronisasi: Klik untuk menyinkronkan data antara Laptop, Komputer, iPad & HP"
               >
                 {isSyncing ? (
                   <RefreshCw className="w-3.5 h-3.5 text-amber-700 animate-spin" />

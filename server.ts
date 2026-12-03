@@ -28,8 +28,58 @@ interface SchoolDatabase {
   attendanceNotes?: Record<string, string>;
 }
 
+type DeviceCategory = "laptop" | "komputer" | "ipad" | "hp";
+
+interface DevicePresence {
+  type: DeviceCategory;
+  label: string;
+  lastSeen: string;
+  activeStreams: number;
+}
+
+const deviceRegistry: Record<DeviceCategory, DevicePresence> = {
+  laptop: { type: "laptop", label: "Laptop", lastSeen: "", activeStreams: 0 },
+  komputer: { type: "komputer", label: "Komputer (PC)", lastSeen: "", activeStreams: 0 },
+  ipad: { type: "ipad", label: "iPad / Tablet", lastSeen: "", activeStreams: 0 },
+  hp: { type: "hp", label: "HP (Ponsel)", lastSeen: "", activeStreams: 0 },
+};
+
+function normalizeDeviceCategory(rawType?: unknown, rawName?: unknown): DeviceCategory | null {
+  const s = `${String(rawType || "")} ${String(rawName || "")}`.toLowerCase();
+  if (!s.trim()) return null;
+  if (s.includes("komputer") || s.includes("desktop") || s === "pc") return "komputer";
+  if (s.includes("ipad") || s.includes("tablet")) return "ipad";
+  if (s.includes("hp") || s.includes("phone") || s.includes("mobile") || s.includes("smartphone")) return "hp";
+  if (s.includes("laptop") || s.includes("mac") || s.includes("windows")) return "laptop";
+  return null;
+}
+
+function recordDeviceActivity(rawType?: unknown, rawName?: unknown, streamDelta = 0): DeviceCategory | null {
+  const cat = normalizeDeviceCategory(rawType, rawName);
+  if (!cat) return null;
+  deviceRegistry[cat].lastSeen = new Date().toISOString();
+  if (typeof rawName === "string" && rawName.trim()) {
+    deviceRegistry[cat].label = rawName.trim();
+  }
+  if (streamDelta !== 0) {
+    deviceRegistry[cat].activeStreams = Math.max(0, deviceRegistry[cat].activeStreams + streamDelta);
+  }
+  return cat;
+}
+
 // Connected SSE clients for instant real-time cross-device updates
 const sseClients = new Set<express.Response>();
+
+function broadcastPresenceUpdate() {
+  const payload = JSON.stringify({ connectedDevices: deviceRegistry });
+  for (const client of sseClients) {
+    try {
+      client.write(`event: presence\ndata: ${payload}\n\n`);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
 
 function broadcastSyncUpdate(db: SchoolDatabase) {
   const payload = JSON.stringify({
@@ -40,6 +90,7 @@ function broadcastSyncUpdate(db: SchoolDatabase) {
     studentsCount: db.students?.length || 0,
     reportsCount: Object.keys(db.reports || {}).length,
     isInitialSeed: db.version === 1 && db.updatedByDevice === "Server Initializer",
+    connectedDevices: deviceRegistry,
   });
   for (const client of sseClients) {
     try {
@@ -166,6 +217,8 @@ async function startServer() {
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders?.();
 
+    const streamCat = recordDeviceActivity(req.query.deviceType, req.query.deviceLabel, 1);
+
     const db = getDatabase();
     res.write(
       `event: sync\ndata: ${JSON.stringify({
@@ -176,13 +229,20 @@ async function startServer() {
         studentsCount: db.students?.length || 0,
         reportsCount: Object.keys(db.reports || {}).length,
         isInitialSeed: db.version === 1 && db.updatedByDevice === "Server Initializer",
+        connectedDevices: deviceRegistry,
       })}\n\n`
     );
 
     sseClients.add(res);
+    if (streamCat) {
+      broadcastPresenceUpdate();
+    }
 
     const keepAlive = setInterval(() => {
       try {
+        if (streamCat) {
+          deviceRegistry[streamCat].lastSeen = new Date().toISOString();
+        }
         res.write(": ping\n\n");
       } catch {
         clearInterval(keepAlive);
@@ -193,12 +253,18 @@ async function startServer() {
     req.on("close", () => {
       clearInterval(keepAlive);
       sseClients.delete(res);
+      if (streamCat) {
+        deviceRegistry[streamCat].activeStreams = Math.max(0, deviceRegistry[streamCat].activeStreams - 1);
+        deviceRegistry[streamCat].lastSeen = new Date().toISOString();
+        broadcastPresenceUpdate();
+      }
     });
   });
 
   // Lightweight status check for multi-device polling
   app.get("/api/sync/status", (req, res) => {
     try {
+      recordDeviceActivity(req.query.deviceType, req.query.deviceLabel, 0);
       const db = getDatabase();
       res.json({
         version: db.version,
@@ -208,15 +274,17 @@ async function startServer() {
         studentsCount: db.students?.length || 0,
         reportsCount: Object.keys(db.reports || {}).length,
         isInitialSeed: db.version === 1 && db.updatedByDevice === "Server Initializer",
+        connectedDevices: deviceRegistry,
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
 
-  // Full database fetch (called when HP / iPad / Laptop opens or when version changes)
+  // Full database fetch (called when Laptop / Komputer / iPad / HP opens or when version changes)
   app.get("/api/sync", (req, res) => {
     try {
+      recordDeviceActivity(req.query.deviceType, req.query.deviceLabel, 0);
       const db = getDatabase();
       res.json({
         success: true,
@@ -225,6 +293,7 @@ async function startServer() {
         updatedByDevice: db.updatedByDevice || "unknown",
         instanceId: db.instanceId || SERVER_INSTANCE_ID,
         isInitialSeed: db.version === 1 && db.updatedByDevice === "Server Initializer",
+        connectedDevices: deviceRegistry,
         students: db.students,
         teachers: db.teachers,
         reports: db.reports,
@@ -241,7 +310,8 @@ async function startServer() {
   app.post("/api/sync", (req, res) => {
     try {
       const db = getDatabase();
-      const { students, teachers, reports, settings, attendance, attendanceNotes, deviceName } = req.body;
+      const { students, teachers, reports, settings, attendance, attendanceNotes, deviceName, deviceType } = req.body;
+      recordDeviceActivity(deviceType, deviceName, 0);
 
       if (students) db.students = students;
       if (teachers) db.teachers = teachers;
@@ -272,10 +342,11 @@ async function startServer() {
   // Single student report update (modal grade input, etc.)
   app.post("/api/sync/report", (req, res) => {
     try {
-      const { studentId, report, deviceName } = req.body;
+      const { studentId, report, deviceName, deviceType } = req.body;
       if (!studentId || !report) {
         return res.status(400).json({ error: "Missing studentId or report" });
       }
+      recordDeviceActivity(deviceType, deviceName, 0);
 
       const db = getDatabase();
       if (!db.reports) db.reports = {};
@@ -303,10 +374,11 @@ async function startServer() {
   // Batch reports update (Pengolahan Nilai Excel matrix save)
   app.post("/api/sync/reports-batch", (req, res) => {
     try {
-      const { reports, deviceName } = req.body;
+      const { reports, deviceName, deviceType } = req.body;
       if (!reports || typeof reports !== "object") {
         return res.status(400).json({ error: "Missing or invalid reports object" });
       }
+      recordDeviceActivity(deviceType, deviceName, 0);
 
       const db = getDatabase();
       if (!db.reports) db.reports = {};
@@ -336,7 +408,8 @@ async function startServer() {
   // Attendance & daily notes sync (Absen Harian & Catatan Guru)
   app.post("/api/sync/attendance", (req, res) => {
     try {
-      const { dateKey, attendanceMap, notesMap, deviceName } = req.body;
+      const { dateKey, attendanceMap, notesMap, deviceName, deviceType } = req.body;
+      recordDeviceActivity(deviceType, deviceName, 0);
       const db = getDatabase();
       if (!db.attendance) db.attendance = {};
       if (!db.attendanceNotes) db.attendanceNotes = {};
