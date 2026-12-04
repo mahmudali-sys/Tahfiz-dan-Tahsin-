@@ -44,6 +44,7 @@ import {
   IqroJilid,
   IqroJilidRecord,
   IqroStatus,
+  ExamResult,
 } from '../types';
 import { 
   IQRA_SECTIONS, 
@@ -60,6 +61,7 @@ import { ImportNilaiExcelModal } from './ImportNilaiExcelModal';
 import { getTodayIso, getYesterdayIso } from './IndonesianDatePicker';
 import { getPredicate, getPredicateColor, QURAN_SURAHS } from '../data/quranData';
 import {
+  ALAZHAR_TAHSIN_CURRICULUM,
   getAlQuranCapaianSuratAyat,
   generateAlQuranExamAutoEvaluation,
   getLetterScore,
@@ -179,6 +181,8 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   const dirtyIqraStudentsRef = useRef<Set<string>>(new Set());
   const dirtyTahfizStudentsRef = useRef<Set<string>>(new Set());
   const dirtyAlQuranStudentsRef = useRef<Set<string>>(new Set());
+  const pendingAutoSyncIdsRef = useRef<Set<string>>(new Set());
+  const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tanggal Presensi & Modal Setoran Halaqah
   const [attendanceDate, setAttendanceDate] = useState<string>(() => getTodayIso());
@@ -472,6 +476,27 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     return initial;
   });
 
+  // Keep live mirror refs so auto-sync, quick-fill, and preview always read the latest edits synchronously
+  const iqraMatrixRef = useRef(iqraMatrixData);
+  const iqraStatusRef = useRef(iqraStatusData);
+  const tahfizMatrixRef = useRef(tahfizMatrixData);
+  const alQuranMatrixRef = useRef(alQuranMatrixData);
+  const reportsRef = useRef(reports);
+  const studentsRef = useRef(students);
+  const currentTeacherRef = useRef(currentTeacher);
+  const onUpdateReportRef = useRef(onUpdateReport);
+  const onBatchUpdateReportsRef = useRef(onBatchUpdateReports);
+
+  iqraMatrixRef.current = iqraMatrixData;
+  iqraStatusRef.current = iqraStatusData;
+  tahfizMatrixRef.current = tahfizMatrixData;
+  alQuranMatrixRef.current = alQuranMatrixData;
+  reportsRef.current = reports;
+  studentsRef.current = students;
+  currentTeacherRef.current = currentTeacher;
+  onUpdateReportRef.current = onUpdateReport;
+  onBatchUpdateReportsRef.current = onBatchUpdateReports;
+
   // Keep local matrix updated whenever reports prop updates from cloud sync or modals
   useEffect(() => {
     setIqraMatrixData((prev) => {
@@ -480,12 +505,10 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         if (dirtyIqraStudentsRef.current.has(s.id)) return;
         const rep = reports[s.id];
         if (rep && rep.tahsin.aspects) {
-          next[s.id] = {
-            ...(next[s.id] || {}),
-            ...extractIqraMatrixFromAspects(rep.tahsin.aspects),
-          };
+          next[s.id] = extractIqraMatrixFromAspects(rep.tahsin.aspects);
         }
       });
+      iqraMatrixRef.current = next;
       return next;
     });
 
@@ -495,13 +518,14 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         if (dirtyIqraStudentsRef.current.has(s.id)) return;
         const rep = reports[s.id];
         if (rep && rep.tahsin.jilidHistory) {
-          const updatedStatus: Record<number, string> = { ...(next[s.id] || {}) };
+          const updatedStatus: Record<number, string> = {};
           Object.entries(rep.tahsin.jilidHistory).forEach(([j, rec]: [string, any]) => {
             updatedStatus[Number(j)] = formatIqraStatusForMatrix(Number(j), rec);
           });
           next[s.id] = updatedStatus;
         }
       });
+      iqraStatusRef.current = next;
       return next;
     });
 
@@ -518,6 +542,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           next[s.id] = updatedRow;
         }
       });
+      tahfizMatrixRef.current = next;
       return next;
     });
 
@@ -539,9 +564,424 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           };
         }
       });
+      alQuranMatrixRef.current = next;
       return next;
     });
   }, [reports, students]);
+
+  // Sanitize numeric score cell input (e.g. typing "90" after "-" -> "90")
+  const sanitizeMatrixScoreInput = (raw: string): string => {
+    if (raw === '' || raw === '-') return raw;
+    const stripped = raw.replace(/-/g, '').replace(/[^0-9]/g, '');
+    if (!stripped) return '-';
+    return stripped;
+  };
+
+  // Build updated StudentReportData cleanly from Excel matrix snapshot
+  const buildUpdatedReportFromMatrix = (
+    student: Student,
+    currentReport: StudentReportData,
+    snapshot?: {
+      iqraData?: Record<string, string>;
+      statusData?: Record<number, string>;
+      tahfizData?: Record<number, string>;
+      alqData?: {
+        tajwid: string;
+        makhraj: string;
+        kelancaran: string;
+        capaianSuratAyat: string;
+      };
+    }
+  ): StudentReportData => {
+    const sIqraData = snapshot?.iqraData ?? iqraMatrixRef.current[student.id] ?? {};
+    const sStatusData = snapshot?.statusData ?? iqraStatusRef.current[student.id] ?? {};
+    const sTahfizData = snapshot?.tahfizData ?? tahfizMatrixRef.current[student.id] ?? {};
+    const alqData = snapshot?.alqData ?? alQuranMatrixRef.current[student.id];
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    // 1. Canonical Tahsin Aspects (Iqro 1-6)
+    const canonicalAspectIds = new Set<string>();
+    ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jilid <= 6).forEach((g) =>
+      g.aspects.forEach((a) => canonicalAspectIds.add(a.id))
+    );
+
+    const existingNonCurriculum = (currentReport.tahsin.aspects || []).filter((asp) => {
+      const legacyKey = CANONICAL_TO_SPREADSHEET_IQRA_KEY[asp.key] || asp.key;
+      const inSpreadsheet = IQRA_SECTIONS.some((sec) => sec.aspects.some((a) => a.id === legacyKey));
+      return !canonicalAspectIds.has(asp.key) && !inSpreadsheet;
+    });
+
+    const updatedAspects: IqroMaterialAspect[] = [...existingNonCurriculum];
+
+    ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jilid <= 6).forEach((group) => {
+      group.aspects.forEach((canonAsp) => {
+        const spreadsheetKey = CANONICAL_TO_SPREADSHEET_IQRA_KEY[canonAsp.id] || canonAsp.id;
+        const rawVal = sIqraData[spreadsheetKey];
+        if (rawVal === undefined || rawVal === '' || rawVal === '-') return;
+        const parsedNum = parseInt(String(rawVal).trim(), 10);
+        if (isNaN(parsedNum)) return;
+        const num = Math.min(100, Math.max(0, parsedNum));
+        updatedAspects.push({
+          key: canonAsp.id,
+          name: canonAsp.name,
+          score: num,
+          predicate: getPredicate(num),
+          criteria: num >= 91 ? 'Sangat Baik' : num >= 81 ? 'Baik' : 'Cukup',
+        });
+      });
+    });
+
+    // 2. Sync jilidHistory for Iqro 1-6 & resolve active jilid
+    const updatedJilidHistory: Record<IqroJilid, IqroJilidRecord> = {
+      ...((currentReport.tahsin.jilidHistory || {}) as Record<IqroJilid, IqroJilidRecord>),
+    };
+    let highestActiveJilid = 0;
+
+    IQRA_SECTIONS.forEach((sec) => {
+      const j = sec.jilid as IqroJilid;
+      const prevHist = updatedJilidHistory[j];
+      const secScores: number[] = [];
+      sec.aspects.forEach((asp) => {
+        const raw = sIqraData[asp.id];
+        if (raw !== undefined && raw !== '' && raw !== '-') {
+          const parsedNum = parseInt(String(raw).trim(), 10);
+          if (!isNaN(parsedNum)) secScores.push(Math.min(100, Math.max(0, parsedNum)));
+        }
+      });
+
+      const rawStatusStr = sStatusData[sec.jilid]?.trim();
+      const wasExplicitlyCleared = sec.aspects.some((a) =>
+        Object.prototype.hasOwnProperty.call(sIqraData, a.id)
+      );
+
+      if (secScores.length === 0 && (!rawStatusStr || rawStatusStr === '-')) {
+        if (prevHist && wasExplicitlyCleared) {
+          delete updatedJilidHistory[j];
+        }
+        return;
+      }
+
+      highestActiveJilid = Math.max(highestActiveJilid, sec.jilid);
+      const secAvg =
+        secScores.length > 0
+          ? Math.round(secScores.reduce((a, b) => a + b, 0) / secScores.length)
+          : prevHist?.score || 85;
+
+      let resolvedStatus: IqroStatus =
+        prevHist?.status || (secAvg >= 80 ? 'Lulus (Naik Jilid)' : 'Perlu Pengulangan');
+      const statusCheck = (rawStatusStr || '').toLowerCase();
+      if (statusCheck.includes('tetap') || statusCheck.includes('ulang')) {
+        resolvedStatus = 'Perlu Pengulangan';
+      } else if (statusCheck.includes('naik') || statusCheck.includes('lulus')) {
+        resolvedStatus = 'Lulus (Naik Jilid)';
+      } else if (statusCheck.includes('sedang') || statusCheck.includes('tempuh')) {
+        resolvedStatus = 'Sedang Ditempuh';
+      } else if (secScores.length > 0) {
+        resolvedStatus = secAvg >= 80 ? 'Lulus (Naik Jilid)' : 'Perlu Pengulangan';
+      }
+
+      const resolvedKet =
+        rawStatusStr && rawStatusStr !== '-'
+          ? rawStatusStr
+          : resolvedStatus === 'Lulus (Naik Jilid)'
+          ? sec.defaultPassStatus
+          : sec.defaultFailStatus;
+
+      const prevWasAuto =
+        !prevHist?.notes ||
+        prevHist.notes.startsWith('Target kurikulum') ||
+        (prevHist.score !== undefined &&
+          prevHist.notes === getAutomatedTahsinJilidNote(j, prevHist.score, student.name));
+
+      updatedJilidHistory[j] = {
+        ...(prevHist || {}),
+        jilid: j,
+        status: resolvedStatus,
+        score: secAvg,
+        predicate: getPredicate(secAvg),
+        completedHalaman: prevHist?.completedHalaman || (resolvedStatus === 'Lulus (Naik Jilid)' ? 32 : 15),
+        date: todayIso,
+        keterangan: resolvedKet,
+        notes: prevWasAuto ? getAutomatedTahsinJilidNote(j, secAvg, student.name) : prevHist!.notes,
+      };
+    });
+
+    const validScores = updatedAspects.map((a) => a.score).filter((s) => s > 0);
+    const newTahsinAvg =
+      validScores.length > 0
+        ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length)
+        : currentReport.tahsin.averageScore || 85;
+
+    // 3. Sync Tahfiz records using exact QURAN_SURAHS metadata
+    const updatedTahfizRecords = [...(currentReport.tahfizRecords || [])];
+    Object.entries(sTahfizData).forEach(([surahNumStr, scoreStr]) => {
+      const sNum = parseInt(surahNumStr, 10);
+      const meta = TAHFIZ_SPREADSHEET_SURAHS.find((s) => s.surahNumber === sNum);
+      const fullMeta = QURAN_SURAHS.find((s) => s.number === sNum);
+      if (!meta && !fullMeta) return;
+
+      const existingIdx = updatedTahfizRecords.findIndex((r) => r.surahNumber === sNum);
+      const scoreVal = String(scoreStr ?? '').trim();
+      if (scoreVal && scoreVal !== '-') {
+        const parsed = parseInt(scoreVal, 10);
+        if (isNaN(parsed)) return;
+        const numScore = Math.min(100, Math.max(0, parsed));
+        const existingRec = existingIdx >= 0 ? updatedTahfizRecords[existingIdx] : undefined;
+        const newRecord: TahfizSurahRecord = {
+          id: existingRec?.id || `rec-${student.id}-${sNum}`,
+          surahNumber: sNum,
+          surahName: fullMeta?.name || meta?.name || existingRec?.surahName || `Surat ${sNum}`,
+          juzNumber: fullMeta?.juz || meta?.juz || existingRec?.juzNumber || 30,
+          ayatFrom: existingRec?.ayatFrom || 1,
+          ayatTo: fullMeta?.totalAyat || existingRec?.ayatTo || 10,
+          gradeScore: numScore,
+          predicate: getPredicate(numScore),
+          isMutqin: numScore >= 75,
+          date: todayIso,
+          examinerTeacherName:
+            existingRec?.examinerTeacherName || currentTeacherRef.current?.name || 'Ustadz Pembimbing',
+        };
+
+        if (existingIdx >= 0) {
+          updatedTahfizRecords[existingIdx] = newRecord;
+        } else {
+          updatedTahfizRecords.push(newRecord);
+        }
+      } else if (existingIdx >= 0 && (scoreVal === '-' || scoreVal === '')) {
+        updatedTahfizRecords.splice(existingIdx, 1);
+      }
+    });
+
+    const uniqueLulus = Array.from(
+      new Set(updatedTahfizRecords.filter((r) => r.isMutqin).map((r) => r.surahNumber))
+    );
+    const totalAyat = updatedTahfizRecords.reduce((acc, r) => acc + Math.max(1, r.ayatTo - r.ayatFrom + 1), 0);
+    const targetCount = student.targetSurahCount || 37;
+    const completionPct = Math.min(100, Math.round((uniqueLulus.length / targetCount) * 100));
+
+    const juzCompleted: number[] = [];
+    if (updatedTahfizRecords.filter((r) => r.juzNumber === 30 && r.isMutqin).length >= 37) juzCompleted.push(30);
+    if (updatedTahfizRecords.filter((r) => r.juzNumber === 29 && r.isMutqin).length >= 11) juzCompleted.push(29);
+    if (updatedTahfizRecords.filter((r) => r.juzNumber === 28 && r.isMutqin).length >= 9) juzCompleted.push(28);
+
+    // 4. Sync Al-Qur'an Exam & Capaian Surat & Ayat
+    const prevAlq = currentReport.tahsin.alQuranExam;
+    const parseAlqField = (raw: string | undefined, fallback: number): number => {
+      const trimmed = String(raw ?? '').trim();
+      if (!trimmed || trimmed === '-') return fallback;
+      const p = parseInt(trimmed, 10);
+      return isNaN(p) ? fallback : Math.min(100, Math.max(0, p));
+    };
+
+    const tScore = parseAlqField(alqData?.tajwid, prevAlq?.tajwidScore ?? currentReport.tahsin.ahkamutTajwid ?? 94);
+    const mScore = parseAlqField(alqData?.makhraj, prevAlq?.makhrajScore ?? currentReport.tahsin.makharijulHuruf ?? 93);
+    const kScore = parseAlqField(alqData?.kelancaran, prevAlq?.kelancaranScore ?? currentReport.tahsin.fashahahTartil ?? 95);
+    const alqAvg = Math.round((tScore + mScore + kScore) / 3);
+    const alqPred = getPredicate(alqAvg);
+    const capaianText =
+      alqData?.capaianSuratAyat?.trim() ||
+      getAlQuranCapaianSuratAyat(student, currentReport.tahsin, updatedTahfizRecords);
+
+    const autoEvaluation = generateAlQuranExamAutoEvaluation({
+      tajwidScore: tScore,
+      makhrajScore: mScore,
+      kelancaranScore: kScore,
+      studentName: student.name,
+      customNotes: prevAlq?.customNotes,
+      surahUjian: capaianText,
+    });
+
+    const updatedAlQuranExam: AlQuranExamRecord = {
+      ...(prevAlq || {}),
+      tajwidScore: tScore,
+      makhrajScore: mScore,
+      kelancaranScore: kScore,
+      averageScore: alqAvg,
+      letterGrade: getLetterScore(alqAvg),
+      predicate: alqPred,
+      status: alqAvg >= 71 ? 'Lulus' : 'Perlu Pembinaan',
+      surahUjian: capaianText,
+      autoEvaluation,
+      date: todayIso,
+      examinerName:
+        currentTeacherRef.current?.name || prevAlq?.examinerName || 'Andi Krisdianto, S.Pd.I',
+    };
+
+    // 5. Sync Bagian B Rapot: examResults (Tahfiz & Tahsin)
+    const validTahfizScores = updatedTahfizRecords.map((r) => r.gradeScore).filter((s) => s > 0);
+    const derivedTahfizAvg =
+      validTahfizScores.length > 0
+        ? Math.round(validTahfizScores.reduce((a, b) => a + b, 0) / validTahfizScores.length)
+        : currentReport.examResults?.[0]?.score ?? 92;
+
+    const tahfizAutoNote =
+      derivedTahfizAvg >= 91
+        ? `Hafalan Ananda ${student.name} sangat mutqin, makharijul huruf tepat, waqaf-ibtida' tertib, dan tartil.`
+        : derivedTahfizAvg >= 81
+        ? `Hafalan baik dan lancar, perlu meningkatkan ketelitian pada sambung ayat dan tanda waqaf.`
+        : `Hafalan cukup, disarankan memperbanyak frekuensi muroja'ah mandiri dan simakan di rumah.`;
+
+    const prevExam1 = currentReport.examResults?.[0];
+    const prevExam2 = currentReport.examResults?.[1];
+    const examinerLabel =
+      currentTeacherRef.current?.name || prevExam1?.examinerName || 'Ustadz Pembimbing';
+
+    const toPredLabel = (sc: number): ExamResult['predicate'] =>
+      sc >= 91 ? 'Mumtaz' : sc >= 81 ? 'Jayyid Jiddan' : sc >= 71 ? 'Jayyid' : sc >= 61 ? 'Maqbul' : 'Rasib';
+
+    const updatedExamResults: ExamResult[] = [
+      {
+        ...(prevExam1 || {}),
+        id: 'exam-1',
+        name: "Tahfiz Al-Qur'an (Kelancaran & Ketepatan Hafalan)",
+        category: 'Tahfiz',
+        score: derivedTahfizAvg,
+        letterGrade: getLetterScore(derivedTahfizAvg),
+        predicate: toPredLabel(derivedTahfizAvg),
+        notes: validTahfizScores.length > 0 ? tahfizAutoNote : prevExam1?.notes || tahfizAutoNote,
+        date: todayIso,
+        examinerName: examinerLabel,
+      },
+      {
+        ...(prevExam2 || {}),
+        id: 'exam-2',
+        name: "Tahsin Al-Qur'an (Tajwid, Makhorijul Huruf & Kelancaran)",
+        category: 'Tahsin',
+        score: alqAvg,
+        letterGrade: getLetterScore(alqAvg),
+        predicate: toPredLabel(alqAvg),
+        notes: autoEvaluation,
+        date: todayIso,
+        examinerName: examinerLabel,
+      },
+    ];
+
+    const activeJilid = (highestActiveJilid > 0 ? highestActiveJilid : currentReport.tahsin.jilid) as IqroJilid;
+    const activeJilidStatus: IqroStatus =
+      updatedJilidHistory[activeJilid]?.status || currentReport.tahsin.jilidStatus;
+    const updatedLevelBook =
+      highestActiveJilid > 0
+        ? `Iqro' Jilid ${activeJilid} (Hal. ${currentReport.tahsin.halaman || 30}) - AMM Yogyakarta`
+        : currentReport.tahsin.levelBook;
+
+    return {
+      ...currentReport,
+      tahsin: {
+        ...currentReport.tahsin,
+        jilid: activeJilid,
+        jilidStatus: activeJilidStatus,
+        levelBook: updatedLevelBook,
+        aspects: updatedAspects,
+        averageScore: newTahsinAvg,
+        overallPredicate: getPredicate(newTahsinAvg),
+        lastUpdated: todayIso,
+        jilidHistory: updatedJilidHistory,
+        alQuranExam: updatedAlQuranExam,
+        makharijulHuruf: mScore,
+        ahkamutTajwid: tScore,
+        fashahahTartil: kScore,
+      },
+      tahfizRecords: updatedTahfizRecords,
+      examResults: updatedExamResults,
+      summaryHafalan: {
+        ...currentReport.summaryHafalan,
+        totalSurahLulus: uniqueLulus.length,
+        totalAyatHafal: totalAyat,
+        juzCompleted: juzCompleted.length > 0 ? juzCompleted : currentReport.summaryHafalan?.juzCompleted || [],
+        completionPercentage: completionPct,
+      },
+    };
+  };
+
+  // Commit batch of student IDs to global reports + cloud sync
+  const commitStudentIdsToReports = (
+    studentIds: string[],
+    overrideMatrices?: {
+      iqra?: Record<string, Record<string, string>>;
+      status?: Record<string, Record<number, string>>;
+      tahfiz?: Record<string, Record<number, string>>;
+      alQuran?: Record<
+        string,
+        { tajwid: string; makhraj: string; kelancaran: string; capaianSuratAyat: string }
+      >;
+    }
+  ): Record<string, StudentReportData> => {
+    const uniqueIds = Array.from(new Set(studentIds));
+    const updatedBatch: Record<string, StudentReportData> = {};
+
+    uniqueIds.forEach((id) => {
+      const student = studentsRef.current.find((s) => s.id === id);
+      const currentReport = reportsRef.current[id];
+      if (!student || !currentReport) return;
+
+      updatedBatch[id] = buildUpdatedReportFromMatrix(student, currentReport, {
+        iqraData: overrideMatrices?.iqra?.[id] ?? iqraMatrixRef.current[id],
+        statusData: overrideMatrices?.status?.[id] ?? iqraStatusRef.current[id],
+        tahfizData: overrideMatrices?.tahfiz?.[id] ?? tahfizMatrixRef.current[id],
+        alqData: overrideMatrices?.alQuran?.[id] ?? alQuranMatrixRef.current[id],
+      });
+
+      dirtyIqraStudentsRef.current.delete(id);
+      dirtyTahfizStudentsRef.current.delete(id);
+      dirtyAlQuranStudentsRef.current.delete(id);
+      pendingAutoSyncIdsRef.current.delete(id);
+    });
+
+    const keys = Object.keys(updatedBatch);
+    if (keys.length === 1) {
+      onUpdateReportRef.current(keys[0], updatedBatch[keys[0]]);
+    } else if (keys.length > 1) {
+      if (onBatchUpdateReportsRef.current) {
+        onBatchUpdateReportsRef.current(updatedBatch);
+      } else {
+        keys.forEach((id) => onUpdateReportRef.current(id, updatedBatch[id]));
+      }
+    }
+
+    return updatedBatch;
+  };
+
+  const flushPendingAutoSync = () => {
+    if (autoSyncTimerRef.current) {
+      clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+    const idSet = new Set<string>();
+    pendingAutoSyncIdsRef.current.forEach((id) => idSet.add(id));
+    dirtyIqraStudentsRef.current.forEach((id) => idSet.add(id));
+    dirtyTahfizStudentsRef.current.forEach((id) => idSet.add(id));
+    dirtyAlQuranStudentsRef.current.forEach((id) => idSet.add(id));
+    const ids: string[] = [];
+    idSet.forEach((id) => ids.push(id));
+    if (ids.length === 0) return;
+    commitStudentIdsToReports(ids);
+  };
+
+  const scheduleAutoSyncForStudent = (studentId: string) => {
+    pendingAutoSyncIdsRef.current.add(studentId);
+    if (autoSyncTimerRef.current) {
+      clearTimeout(autoSyncTimerRef.current);
+    }
+    autoSyncTimerRef.current = setTimeout(() => {
+      flushPendingAutoSync();
+    }, 450);
+  };
+
+  // Flush any pending matrix edits automatically if teacher navigates back to Dashboard
+  useEffect(() => {
+    return () => {
+      flushPendingAutoSync();
+    };
+  }, []);
+
+  // Immediately sync latest matrix edits for a student and open their A4 Rapot Preview
+  const handleOpenStudentRapotPreview = (student: Student) => {
+    const currentReport = reportsRef.current[student.id];
+    if (!currentReport) return;
+    const batch = commitStudentIdsToReports([student.id]);
+    const freshReport = batch[student.id] || currentReport;
+    setPreviewStudentReport(freshReport);
+  };
 
   // Handlers for Al-Qur'an Matrix editing
   const handleAlQuranCellChange = (
@@ -550,18 +990,23 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     value: string
   ) => {
     dirtyAlQuranStudentsRef.current.add(studentId);
-    setAlQuranMatrixData((prev) => ({
-      ...prev,
+    const nextVal = field === 'capaianSuratAyat' ? value : sanitizeMatrixScoreInput(value);
+    const cur = alQuranMatrixRef.current[studentId] || {
+      tajwid: '94',
+      makhraj: '93',
+      kelancaran: '95',
+      capaianSuratAyat: "QS. An-Naba': 1 - 40",
+    };
+    const nextMap = {
+      ...alQuranMatrixRef.current,
       [studentId]: {
-        ...(prev[studentId] || {
-          tajwid: '94',
-          makhraj: '93',
-          kelancaran: '95',
-          capaianSuratAyat: "QS. An-Naba': 1 - 40",
-        }),
-        [field]: value,
+        ...cur,
+        [field]: nextVal,
       },
-    }));
+    };
+    alQuranMatrixRef.current = nextMap;
+    setAlQuranMatrixData(nextMap);
+    scheduleAutoSyncForStudent(studentId);
   };
 
   // Helper calculations for Al-Qur'an stats
@@ -593,36 +1038,47 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   // Handlers for Nilai Iqra Matrix editing
   const handleIqraCellChange = (studentId: string, aspectId: string, value: string) => {
     dirtyIqraStudentsRef.current.add(studentId);
-    setIqraMatrixData((prev) => ({
-      ...prev,
+    const nextVal = sanitizeMatrixScoreInput(value);
+    const nextMap = {
+      ...iqraMatrixRef.current,
       [studentId]: {
-        ...(prev[studentId] || {}),
-        [aspectId]: value,
+        ...(iqraMatrixRef.current[studentId] || {}),
+        [aspectId]: nextVal,
       },
-    }));
+    };
+    iqraMatrixRef.current = nextMap;
+    setIqraMatrixData(nextMap);
+    scheduleAutoSyncForStudent(studentId);
   };
 
   const handleIqraStatusChange = (studentId: string, jilid: number, value: string) => {
     dirtyIqraStudentsRef.current.add(studentId);
-    setIqraStatusData((prev) => ({
-      ...prev,
+    const nextMap = {
+      ...iqraStatusRef.current,
       [studentId]: {
-        ...(prev[studentId] || {}),
+        ...(iqraStatusRef.current[studentId] || {}),
         [jilid]: value,
       },
-    }));
+    };
+    iqraStatusRef.current = nextMap;
+    setIqraStatusData(nextMap);
+    scheduleAutoSyncForStudent(studentId);
   };
 
   // Handlers for Tahfiz Matrix editing
   const handleTahfizCellChange = (studentId: string, surahNumber: number, value: string) => {
     dirtyTahfizStudentsRef.current.add(studentId);
-    setTahfizMatrixData((prev) => ({
-      ...prev,
+    const nextVal = sanitizeMatrixScoreInput(value);
+    const nextMap = {
+      ...tahfizMatrixRef.current,
       [studentId]: {
-        ...(prev[studentId] || {}),
-        [surahNumber]: value,
+        ...(tahfizMatrixRef.current[studentId] || {}),
+        [surahNumber]: nextVal,
       },
-    }));
+    };
+    tahfizMatrixRef.current = nextMap;
+    setTahfizMatrixData(nextMap);
+    scheduleAutoSyncForStudent(studentId);
   };
 
   // Helper calculations for an Iqra Jilid Section
@@ -689,237 +1145,26 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
 
   // Save changes to Global Reports & local state
   const handleSaveAllToReports = () => {
-    const updatedBatch: Record<string, StudentReportData> = {};
-    filteredStudents.forEach((student) => {
-      const currentReport = reports[student.id];
-      if (!currentReport) return;
-
-      // 1. Sync & Upsert Tahsin aspects (Iqro 1-6)
-      const sIqraData = iqraMatrixData[student.id] || {};
-      const existingAspects = currentReport.tahsin.aspects || [];
-      const isCanonical = hasCanonicalJilid6Keys(existingAspects);
-      const updatedAspects: IqroMaterialAspect[] = existingAspects.map((asp) => {
-        const lookupKey = isCanonical ? CANONICAL_TO_SPREADSHEET_IQRA_KEY[asp.key] || asp.key : asp.key;
-        const editedVal = sIqraData[lookupKey];
-        if (editedVal !== undefined && editedVal !== '' && editedVal !== '-') {
-          const parsedNum = parseInt(editedVal, 10);
-          if (!isNaN(parsedNum)) {
-            const num = Math.min(100, Math.max(0, parsedNum));
-            return {
-              ...asp,
-              score: num,
-              predicate: getPredicate(num),
-              criteria: num >= 91 ? 'Sangat Baik' : num >= 81 ? 'Baik' : 'Cukup',
-            };
-          }
-        }
-        return asp;
-      });
-
-      // Upsert any newly filled Iqro 1-6 aspect cells not yet present in report.tahsin.aspects
-      IQRA_SECTIONS.forEach((sec) => {
-        sec.aspects.forEach((asp) => {
-          const editedVal = sIqraData[asp.id];
-          if (editedVal === undefined || editedVal === '' || editedVal === '-') return;
-          const parsedNum = parseInt(editedVal, 10);
-          if (isNaN(parsedNum)) return;
-          const num = Math.min(100, Math.max(0, parsedNum));
-          const targetKey = isCanonical ? SPREADSHEET_TO_CANONICAL_IQRA_KEY[asp.id] || asp.id : asp.id;
-          const alreadyExists = updatedAspects.some((a) => a.key === targetKey);
-          if (!alreadyExists) {
-            updatedAspects.push({
-              key: targetKey,
-              name: asp.name,
-              score: num,
-              predicate: getPredicate(num),
-              criteria: num >= 91 ? 'Sangat Baik' : num >= 81 ? 'Baik' : 'Cukup',
-            });
-          }
-        });
-      });
-
-      // Sync jilidHistory for Iqro 1-6 from edited cells & NAIK/TETAP JILID statuses
-      const sStatusData = iqraStatusData[student.id] || {};
-      const todayIso = new Date().toISOString().split('T')[0];
-      const updatedJilidHistory: Record<IqroJilid, IqroJilidRecord> = {
-        ...((currentReport.tahsin.jilidHistory || {}) as Record<IqroJilid, IqroJilidRecord>),
-      };
-
-      IQRA_SECTIONS.forEach((sec) => {
-        const j = sec.jilid as IqroJilid;
-        const prevHist = updatedJilidHistory[j];
-        const secScores: number[] = [];
-        sec.aspects.forEach((asp) => {
-          const raw = sIqraData[asp.id];
-          if (raw !== undefined && raw !== '' && raw !== '-') {
-            const parsedNum = parseInt(raw, 10);
-            if (!isNaN(parsedNum)) secScores.push(Math.min(100, Math.max(0, parsedNum)));
-          }
-        });
-
-        const rawStatusStr = sStatusData[sec.jilid]?.trim();
-        if (secScores.length === 0 && !rawStatusStr) return;
-
-        const secAvg =
-          secScores.length > 0
-            ? Math.round(secScores.reduce((a, b) => a + b, 0) / secScores.length)
-            : prevHist?.score || 85;
-
-        let resolvedStatus: IqroStatus = prevHist?.status || (secAvg >= 80 ? 'Lulus (Naik Jilid)' : 'Perlu Pengulangan');
-        const statusCheck = (rawStatusStr || '').toLowerCase();
-        if (statusCheck.includes('tetap') || statusCheck.includes('ulang')) {
-          resolvedStatus = 'Perlu Pengulangan';
-        } else if (statusCheck.includes('naik') || statusCheck.includes('lulus')) {
-          resolvedStatus = 'Lulus (Naik Jilid)';
-        } else if (statusCheck.includes('sedang') || statusCheck.includes('tempuh')) {
-          resolvedStatus = 'Sedang Ditempuh';
-        }
-
-        const resolvedKet =
-          rawStatusStr && rawStatusStr !== '-'
-            ? rawStatusStr
-            : prevHist?.keterangan || (resolvedStatus === 'Lulus (Naik Jilid)' ? sec.defaultPassStatus : sec.defaultFailStatus);
-
-        updatedJilidHistory[j] = {
-          ...(prevHist || {}),
-          jilid: j,
-          status: resolvedStatus,
-          score: secAvg,
-          predicate: getPredicate(secAvg),
-          completedHalaman: prevHist?.completedHalaman || (resolvedStatus === 'Lulus (Naik Jilid)' ? 32 : 15),
-          date: todayIso,
-          keterangan: resolvedKet,
-          notes:
-            prevHist?.notes && !prevHist.notes.startsWith('Target kurikulum')
-              ? prevHist.notes
-              : getAutomatedTahsinJilidNote(j, secAvg, student.name),
-        };
-      });
-
-      // Calculate new average for Tahsin
-      const validScores = updatedAspects.map((a) => a.score).filter((s) => s > 0);
-      const newTahsinAvg =
-        validScores.length > 0
-          ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length)
-          : currentReport.tahsin.averageScore || 85;
-
-      // 2. Sync Tahfiz records
-      const sTahfizData = tahfizMatrixData[student.id] || {};
-      const updatedTahfizRecords = [...currentReport.tahfizRecords];
-
-      Object.entries(sTahfizData).forEach(([surahNumStr, scoreStr]) => {
-        const sNum = parseInt(surahNumStr, 10);
-        const meta = TAHFIZ_SPREADSHEET_SURAHS.find((s) => s.surahNumber === sNum);
-        if (!meta) return;
-
-        const existingIdx = updatedTahfizRecords.findIndex((r) => r.surahNumber === sNum);
-        const scoreVal = String(scoreStr || '').trim();
-        if (scoreVal && scoreVal !== '-') {
-          const numScore = Math.min(100, Math.max(0, parseInt(scoreVal, 10) || 80));
-          const newRecord = {
-            id: existingIdx >= 0 ? updatedTahfizRecords[existingIdx].id : `rec-${student.id}-${sNum}`,
-            surahNumber: sNum,
-            surahName: meta.name,
-            juzNumber: meta.juz,
-            ayatFrom: 1,
-            ayatTo: 10, // standard default
-            gradeScore: numScore,
-            predicate: getPredicate(numScore),
-            isMutqin: numScore >= 75,
-            date: new Date().toISOString().split('T')[0],
-            examinerTeacherName: currentTeacher?.name || 'Ustadz Pembimbing',
-          };
-
-          if (existingIdx >= 0) {
-            updatedTahfizRecords[existingIdx] = newRecord;
-          } else {
-            updatedTahfizRecords.push(newRecord);
-          }
-        } else if (scoreStr === '-' || scoreStr === '') {
-          // If explicitly set to '-' or empty, keep or remove
-          if (existingIdx >= 0 && scoreStr === '') {
-            updatedTahfizRecords.splice(existingIdx, 1);
-          }
-        }
-      });
-
-      const uniqueLulus = Array.from(
-        new Set(updatedTahfizRecords.filter((r) => r.isMutqin).map((r) => r.surahNumber))
-      );
-      const totalAyat = updatedTahfizRecords.reduce((acc, r) => acc + (r.ayatTo - r.ayatFrom + 1), 0);
-      const targetCount = student.targetSurahCount || 37;
-      const completionPct = Math.min(100, Math.round((uniqueLulus.length / targetCount) * 100));
-
-      // 3. Sync Al-Qur'an Exam and Capaian Surat & Ayat
-      const alqData = alQuranMatrixData[student.id];
-      const tScore = Math.min(100, Math.max(0, parseInt(alqData?.tajwid || '94', 10) || 94));
-      const mScore = Math.min(100, Math.max(0, parseInt(alqData?.makhraj || '93', 10) || 93));
-      const kScore = Math.min(100, Math.max(0, parseInt(alqData?.kelancaran || '95', 10) || 95));
-      const alqAvg = Math.round((tScore + mScore + kScore) / 3);
-      const alqPred = getPredicate(alqAvg);
-      const capaianText = alqData?.capaianSuratAyat?.trim() || getAlQuranCapaianSuratAyat(student, currentReport.tahsin, currentReport.tahfizRecords);
-
-      const autoEvaluation = generateAlQuranExamAutoEvaluation({
-        tajwidScore: tScore,
-        makhrajScore: mScore,
-        kelancaranScore: kScore,
-        studentName: student.name,
-        customNotes: currentReport.tahsin.alQuranExam?.customNotes,
-        surahUjian: capaianText,
-      });
-
-      const updatedAlQuranExam: AlQuranExamRecord = {
-        ...(currentReport.tahsin.alQuranExam || {}),
-        tajwidScore: tScore,
-        makhrajScore: mScore,
-        kelancaranScore: kScore,
-        averageScore: alqAvg,
-        letterGrade: getLetterScore(alqAvg),
-        predicate: alqPred,
-        status: 'Lulus',
-        surahUjian: capaianText,
-        autoEvaluation,
-        date: currentReport.tahsin.alQuranExam?.date || new Date().toISOString().split('T')[0],
-        examinerName: currentTeacher?.name || currentReport.tahsin.alQuranExam?.examinerName || 'Andi Krisdianto, S.Pd.I',
-      };
-
-      const updatedReport: StudentReportData = {
-        ...currentReport,
-        tahsin: {
-          ...currentReport.tahsin,
-          aspects: updatedAspects,
-          averageScore: newTahsinAvg,
-          overallPredicate: getPredicate(newTahsinAvg),
-          lastUpdated: new Date().toISOString().split('T')[0],
-          jilidHistory: updatedJilidHistory,
-          alQuranExam: updatedAlQuranExam,
-          makharijulHuruf: mScore,
-          ahkamutTajwid: tScore,
-          fashahahTartil: kScore,
-        },
-        tahfizRecords: updatedTahfizRecords,
-        summaryHafalan: {
-          ...currentReport.summaryHafalan,
-          totalSurahLulus: uniqueLulus.length,
-          totalAyatHafal: totalAyat,
-          completionPercentage: completionPct,
-        },
-      };
-
-      updatedBatch[student.id] = updatedReport;
-    });
-
-    dirtyIqraStudentsRef.current.clear();
-    dirtyTahfizStudentsRef.current.clear();
-    dirtyAlQuranStudentsRef.current.clear();
-
-    if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
-      onBatchUpdateReports(updatedBatch);
-    } else {
-      Object.entries(updatedBatch).forEach(([id, rep]) => onUpdateReport(id, rep));
+    if (autoSyncTimerRef.current) {
+      clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
     }
 
-    setSaveSuccessMsg(`Berhasil menyimpan data pengolahan nilai untuk ${filteredStudents.length} santri ke Rapot resmi & Server.`);
+    const idSet = new Set<string>();
+    filteredStudents.forEach((s) => idSet.add(s.id));
+    pendingAutoSyncIdsRef.current.forEach((id) => idSet.add(id));
+    dirtyIqraStudentsRef.current.forEach((id) => idSet.add(id));
+    dirtyTahfizStudentsRef.current.forEach((id) => idSet.add(id));
+    dirtyAlQuranStudentsRef.current.forEach((id) => idSet.add(id));
+    const targetIds: string[] = [];
+    idSet.forEach((id) => targetIds.push(id));
+
+    const updatedBatch = commitStudentIdsToReports(targetIds);
+    const savedCount = Object.keys(updatedBatch).length || filteredStudents.length;
+
+    setSaveSuccessMsg(
+      `Berhasil menyimpan & menghubungkan nilai ${savedCount} santri ke Rapot resmi & Server.`
+    );
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
@@ -933,7 +1178,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     }
   };
 
-  // Batch Quick-Fill for Iqro 1-6 & Al-Qur'an
+  // Batch Quick-Fill for Iqro 1-6 & Al-Qur'an (immediately syncs to Rapot)
   const handleApplyIqraBatch = ({
     target,
     score,
@@ -943,35 +1188,41 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     score: string;
     overwrite: boolean;
   }) => {
+    if (filteredStudents.length === 0) return;
+
     if (target === 'alquran') {
       const fallbackScore = score === '-' ? '-' : score;
-      setAlQuranMatrixData((prev) => {
-        const next = { ...prev };
-        filteredStudents.forEach((student) => {
-          dirtyAlQuranStudentsRef.current.add(student.id);
-          const cur = next[student.id] || {
-            tajwid: '94',
-            makhraj: '93',
-            kelancaran: '95',
-            capaianSuratAyat: getAlQuranCapaianSuratAyat(
-              student,
-              reports[student.id]?.tahsin,
-              reports[student.id]?.tahfizRecords
-            ),
-          };
-          next[student.id] = {
-            ...cur,
-            tajwid: overwrite || !cur.tajwid || cur.tajwid === '-' ? fallbackScore : cur.tajwid,
-            makhraj: overwrite || !cur.makhraj || cur.makhraj === '-' ? fallbackScore : cur.makhraj,
-            kelancaran: overwrite || !cur.kelancaran || cur.kelancaran === '-' ? fallbackScore : cur.kelancaran,
-          };
-        });
-        return next;
+      const nextAlq = { ...alQuranMatrixRef.current };
+      filteredStudents.forEach((student) => {
+        const cur = nextAlq[student.id] || {
+          tajwid: '94',
+          makhraj: '93',
+          kelancaran: '95',
+          capaianSuratAyat: getAlQuranCapaianSuratAyat(
+            student,
+            reportsRef.current[student.id]?.tahsin,
+            reportsRef.current[student.id]?.tahfizRecords
+          ),
+        };
+        nextAlq[student.id] = {
+          ...cur,
+          tajwid: overwrite || !cur.tajwid || cur.tajwid === '-' ? fallbackScore : cur.tajwid,
+          makhraj: overwrite || !cur.makhraj || cur.makhraj === '-' ? fallbackScore : cur.makhraj,
+          kelancaran: overwrite || !cur.kelancaran || cur.kelancaran === '-' ? fallbackScore : cur.kelancaran,
+        };
       });
+      alQuranMatrixRef.current = nextAlq;
+      setAlQuranMatrixData(nextAlq);
+
+      commitStudentIdsToReports(
+        filteredStudents.map((s) => s.id),
+        { alQuran: nextAlq }
+      );
+
       setSaveSuccessMsg(
         score === '-'
-          ? `Nilai Ujian Al-Qur'an untuk ${filteredStudents.length} santri dikosongkan.`
-          : `Nilai Ujian Al-Qur'an (${score}) berhasil diisi ke ${filteredStudents.length} santri. Klik "Simpan Semua ke Rapot" untuk sinkronisasi.`
+          ? `Nilai Ujian Al-Qur'an untuk ${filteredStudents.length} santri dikosongkan & langsung tersambung ke Rapot.`
+          : `Nilai Ujian Al-Qur'an (${score}) untuk ${filteredStudents.length} santri otomatis tersambung ke Rapot!`
       );
       setTimeout(() => setSaveSuccessMsg(null), 4000);
       return;
@@ -980,51 +1231,53 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     const targetSections =
       target === 'all' ? IQRA_SECTIONS : IQRA_SECTIONS.filter((sec) => sec.jilid === target);
 
-    setIqraMatrixData((prev) => {
-      const next = { ...prev };
-      filteredStudents.forEach((student) => {
-        dirtyIqraStudentsRef.current.add(student.id);
-        const rowCopy = { ...(next[student.id] || {}) };
-        targetSections.forEach((sec) => {
-          sec.aspects.forEach((asp) => {
-            const cur = rowCopy[asp.id];
-            if (overwrite || !cur || cur === '-') {
-              rowCopy[asp.id] = score;
-            }
-          });
-        });
-        next[student.id] = rowCopy;
-      });
-      return next;
-    });
-
-    const numVal = parseInt(score, 10);
-    setIqraStatusData((prev) => {
-      const next = { ...prev };
-      filteredStudents.forEach((student) => {
-        const stCopy = { ...(next[student.id] || {}) };
-        targetSections.forEach((sec) => {
-          if (score === '-') {
-            if (overwrite) delete stCopy[sec.jilid];
-          } else if (overwrite || !stCopy[sec.jilid] || stCopy[sec.jilid] === '-') {
-            stCopy[sec.jilid] = !isNaN(numVal) && numVal < 80 ? sec.defaultFailStatus : sec.defaultPassStatus;
+    const nextIqra = { ...iqraMatrixRef.current };
+    filteredStudents.forEach((student) => {
+      const rowCopy = { ...(nextIqra[student.id] || {}) };
+      targetSections.forEach((sec) => {
+        sec.aspects.forEach((asp) => {
+          const cur = rowCopy[asp.id];
+          if (overwrite || !cur || cur === '-') {
+            rowCopy[asp.id] = score;
           }
         });
-        next[student.id] = stCopy;
       });
-      return next;
+      nextIqra[student.id] = rowCopy;
     });
+    iqraMatrixRef.current = nextIqra;
+    setIqraMatrixData(nextIqra);
+
+    const numVal = parseInt(score, 10);
+    const nextStatus = { ...iqraStatusRef.current };
+    filteredStudents.forEach((student) => {
+      const stCopy = { ...(nextStatus[student.id] || {}) };
+      targetSections.forEach((sec) => {
+        if (score === '-') {
+          if (overwrite) delete stCopy[sec.jilid];
+        } else if (overwrite || !stCopy[sec.jilid] || stCopy[sec.jilid] === '-') {
+          stCopy[sec.jilid] = !isNaN(numVal) && numVal < 80 ? sec.defaultFailStatus : sec.defaultPassStatus;
+        }
+      });
+      nextStatus[student.id] = stCopy;
+    });
+    iqraStatusRef.current = nextStatus;
+    setIqraStatusData(nextStatus);
+
+    commitStudentIdsToReports(
+      filteredStudents.map((s) => s.id),
+      { iqra: nextIqra, status: nextStatus }
+    );
 
     const label = target === 'all' ? 'Iqro 1–6' : `Iqro ${target}`;
     setSaveSuccessMsg(
       score === '-'
-        ? `Nilai ${label} untuk ${filteredStudents.length} santri dikosongkan.`
-        : `Nilai ${label} (${score}) berhasil diterapkan ke ${filteredStudents.length} santri. Klik "Simpan Semua ke Rapot" untuk sinkronisasi.`
+        ? `Nilai ${label} untuk ${filteredStudents.length} santri dikosongkan & langsung tersambung ke Rapot.`
+        : `Nilai ${label} (${score}) untuk ${filteredStudents.length} santri otomatis tersambung ke Rapot!`
     );
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
-  // Batch Quick-Fill for Tahfiz (per Juz, visible, or single Surah column)
+  // Batch Quick-Fill for Tahfiz (per Juz, visible, or single Surah column; immediately syncs to Rapot)
   const handleApplyTahfizBatch = ({
     targetType,
     surahNumber,
@@ -1036,6 +1289,8 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     score: string;
     overwrite: boolean;
   }) => {
+    if (filteredStudents.length === 0) return;
+
     let targetSurahs = TAHFIZ_SPREADSHEET_SURAHS;
     let label = 'Surat Tahfiz';
     if (targetType === 'juz30') {
@@ -1061,31 +1316,34 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       label = targetSurahs[0] ? `QS. ${targetSurahs[0].name}` : `Surat #${surahNumber}`;
     }
 
-    setTahfizMatrixData((prev) => {
-      const next = { ...prev };
-      filteredStudents.forEach((student) => {
-        dirtyTahfizStudentsRef.current.add(student.id);
-        const rowCopy = { ...(next[student.id] || {}) };
-        targetSurahs.forEach((surah) => {
-          const cur = rowCopy[surah.surahNumber];
-          if (overwrite || !cur || cur === '-') {
-            rowCopy[surah.surahNumber] = score;
-          }
-        });
-        next[student.id] = rowCopy;
+    const nextTahfiz = { ...tahfizMatrixRef.current };
+    filteredStudents.forEach((student) => {
+      const rowCopy = { ...(nextTahfiz[student.id] || {}) };
+      targetSurahs.forEach((surah) => {
+        const cur = rowCopy[surah.surahNumber];
+        if (overwrite || !cur || cur === '-') {
+          rowCopy[surah.surahNumber] = score;
+        }
       });
-      return next;
+      nextTahfiz[student.id] = rowCopy;
     });
+    tahfizMatrixRef.current = nextTahfiz;
+    setTahfizMatrixData(nextTahfiz);
+
+    commitStudentIdsToReports(
+      filteredStudents.map((s) => s.id),
+      { tahfiz: nextTahfiz }
+    );
 
     setSaveSuccessMsg(
       score === '-'
-        ? `Nilai ${label} untuk ${filteredStudents.length} santri dikosongkan.`
-        : `Nilai ${label} (${score}) berhasil diisi ke ${filteredStudents.length} santri. Klik "Simpan Semua ke Rapot" untuk sinkronisasi.`
+        ? `Nilai ${label} untuk ${filteredStudents.length} santri dikosongkan & langsung tersambung ke Rapot.`
+        : `Nilai ${label} (${score}) untuk ${filteredStudents.length} santri otomatis tersambung ke Rapot!`
     );
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
-  // Single-student quick fill for Iqro 1-6 (+ optional Al-Qur'an)
+  // Single-student quick fill for Iqro 1-6 (+ optional Al-Qur'an; immediately syncs to Rapot)
   const handleApplyStudentIqra = ({
     studentId,
     upToJilid,
@@ -1105,65 +1363,70 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       ? IQRA_SECTIONS.filter((s) => s.jilid === upToJilid)
       : IQRA_SECTIONS.filter((s) => s.jilid <= upToJilid);
 
-    dirtyIqraStudentsRef.current.add(studentId);
-    setIqraMatrixData((prev) => {
-      const rowCopy = { ...(prev[studentId] || {}) };
-      targetSections.forEach((sec) => {
-        sec.aspects.forEach((asp) => {
-          rowCopy[asp.id] = score;
-        });
+    const rowCopy = { ...(iqraMatrixRef.current[studentId] || {}) };
+    targetSections.forEach((sec) => {
+      sec.aspects.forEach((asp) => {
+        rowCopy[asp.id] = score;
       });
-      return { ...prev, [studentId]: rowCopy };
     });
+    const nextIqra = { ...iqraMatrixRef.current, [studentId]: rowCopy };
+    iqraMatrixRef.current = nextIqra;
+    setIqraMatrixData(nextIqra);
 
-    setIqraStatusData((prev) => {
-      const stCopy = { ...(prev[studentId] || {}) };
-      targetSections.forEach((sec) => {
-        if (score === '-') {
-          delete stCopy[sec.jilid];
-        } else if (sec.jilid === upToJilid) {
-          stCopy[sec.jilid] = statusType === 'naik' ? sec.defaultPassStatus : sec.defaultFailStatus;
-        } else {
-          stCopy[sec.jilid] = sec.defaultPassStatus;
-        }
-      });
-      return { ...prev, [studentId]: stCopy };
+    const stCopy = { ...(iqraStatusRef.current[studentId] || {}) };
+    targetSections.forEach((sec) => {
+      if (score === '-') {
+        delete stCopy[sec.jilid];
+      } else if (sec.jilid === upToJilid) {
+        stCopy[sec.jilid] = statusType === 'naik' ? sec.defaultPassStatus : sec.defaultFailStatus;
+      } else {
+        stCopy[sec.jilid] = sec.defaultPassStatus;
+      }
     });
+    const nextStatus = { ...iqraStatusRef.current, [studentId]: stCopy };
+    iqraStatusRef.current = nextStatus;
+    setIqraStatusData(nextStatus);
 
+    let nextAlq = alQuranMatrixRef.current;
     if (includeAlQuran) {
-      dirtyAlQuranStudentsRef.current.add(studentId);
-      const studentObj = students.find((s) => s.id === studentId);
-      setAlQuranMatrixData((prev) => {
-        const cur = prev[studentId] || {
-          tajwid: '94',
-          makhraj: '93',
-          kelancaran: '95',
-          capaianSuratAyat: getAlQuranCapaianSuratAyat(
-            studentObj,
-            reports[studentId]?.tahsin,
-            reports[studentId]?.tahfizRecords
-          ),
-        };
-        return {
-          ...prev,
-          [studentId]: {
-            ...cur,
-            tajwid: score,
-            makhraj: score,
-            kelancaran: score,
-          },
-        };
-      });
+      const studentObj = studentsRef.current.find((s) => s.id === studentId);
+      const cur = nextAlq[studentId] || {
+        tajwid: '94',
+        makhraj: '93',
+        kelancaran: '95',
+        capaianSuratAyat: getAlQuranCapaianSuratAyat(
+          studentObj,
+          reportsRef.current[studentId]?.tahsin,
+          reportsRef.current[studentId]?.tahfizRecords
+        ),
+      };
+      nextAlq = {
+        ...nextAlq,
+        [studentId]: {
+          ...cur,
+          tajwid: score,
+          makhraj: score,
+          kelancaran: score,
+        },
+      };
+      alQuranMatrixRef.current = nextAlq;
+      setAlQuranMatrixData(nextAlq);
     }
 
-    const stName = students.find((s) => s.id === studentId)?.name || 'Santri';
+    commitStudentIdsToReports([studentId], {
+      iqra: nextIqra,
+      status: nextStatus,
+      alQuran: nextAlq,
+    });
+
+    const stName = studentsRef.current.find((s) => s.id === studentId)?.name || 'Santri';
     setSaveSuccessMsg(
-      `Nilai ${onlySingleJilid ? `Iqro ${upToJilid}` : `Iqro 1–${upToJilid}`} untuk ${stName} diisi (${score}).`
+      `Nilai ${onlySingleJilid ? `Iqro ${upToJilid}` : `Iqro 1–${upToJilid}`} untuk ${stName} (${score}) otomatis tersambung ke Rapot!`
     );
     setTimeout(() => setSaveSuccessMsg(null), 3500);
   };
 
-  // Single-student quick fill for Tahfiz (sequential from An-Naas up to target surah)
+  // Single-student quick fill for Tahfiz (sequential from An-Naas up to target surah; immediately syncs to Rapot)
   const handleApplyStudentTahfiz = ({
     studentId,
     upToSurahNumber,
@@ -1175,31 +1438,43 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     score: string;
     overwrite: boolean;
   }) => {
-    dirtyTahfizStudentsRef.current.add(studentId);
     const rangeSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.surahNumber >= upToSurahNumber);
-    setTahfizMatrixData((prev) => {
-      const rowCopy = { ...(prev[studentId] || {}) };
-      rangeSurahs.forEach((s) => {
-        const cur = rowCopy[s.surahNumber];
-        if (overwrite || !cur || cur === '-') {
-          rowCopy[s.surahNumber] = score;
-        }
-      });
-      return { ...prev, [studentId]: rowCopy };
+    const rowCopy = { ...(tahfizMatrixRef.current[studentId] || {}) };
+    rangeSurahs.forEach((s) => {
+      const cur = rowCopy[s.surahNumber];
+      if (overwrite || !cur || cur === '-') {
+        rowCopy[s.surahNumber] = score;
+      }
     });
-    const stName = students.find((s) => s.id === studentId)?.name || 'Santri';
+    const nextTahfiz = { ...tahfizMatrixRef.current, [studentId]: rowCopy };
+    tahfizMatrixRef.current = nextTahfiz;
+    setTahfizMatrixData(nextTahfiz);
+
+    commitStudentIdsToReports([studentId], { tahfiz: nextTahfiz });
+
+    const stName = studentsRef.current.find((s) => s.id === studentId)?.name || 'Santri';
     const targetName = TAHFIZ_SPREADSHEET_SURAHS.find((s) => s.surahNumber === upToSurahNumber)?.name || '';
     setSaveSuccessMsg(
-      `Hafalan ${stName} (${rangeSurahs.length} surat s.d. QS. ${targetName}) diisi nilai ${score}.`
+      `Hafalan ${stName} (${rangeSurahs.length} surat s.d. QS. ${targetName}) nilai ${score} otomatis tersambung ke Rapot!`
     );
     setTimeout(() => setSaveSuccessMsg(null), 3500);
   };
 
-  // Quick toggle for NAIK/TETAP JILID without typing
+  // Quick toggle for NAIK/TETAP JILID (immediately syncs to Rapot)
   const toggleIqraStatusQuick = (studentId: string, sec: (typeof IQRA_SECTIONS)[0]) => {
-    const current = iqraStatusData[studentId]?.[sec.jilid] || '';
+    const current = iqraStatusRef.current[studentId]?.[sec.jilid] || '';
     const isCurrentlyNaik = current.toUpperCase().includes('NAIK');
-    handleIqraStatusChange(studentId, sec.jilid, isCurrentlyNaik ? sec.defaultFailStatus : sec.defaultPassStatus);
+    const nextVal = isCurrentlyNaik ? sec.defaultFailStatus : sec.defaultPassStatus;
+    const nextMap = {
+      ...iqraStatusRef.current,
+      [studentId]: {
+        ...(iqraStatusRef.current[studentId] || {}),
+        [sec.jilid]: nextVal,
+      },
+    };
+    iqraStatusRef.current = nextMap;
+    setIqraStatusData(nextMap);
+    commitStudentIdsToReports([studentId], { status: nextMap });
   };
 
   // Smooth Enter / ArrowUp / ArrowDown navigation down the same column
@@ -1769,8 +2044,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             type="button"
             onClick={() => {
               if (filteredStudents.length > 0) {
-                const rep = reports[filteredStudents[0].id];
-                if (rep) setPreviewStudentReport(rep);
+                handleOpenStudentRapotPreview(filteredStudents[0]);
               }
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-t-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all cursor-pointer border-t border-x border-transparent"
@@ -2205,9 +2479,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                if (rep) setPreviewStudentReport(rep);
-                              }}
+                              onClick={() => handleOpenStudentRapotPreview(student)}
                               className="p-1 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors border border-emerald-200"
                               title="Lihat Rapot A4"
                             >
@@ -2399,10 +2671,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const rep = reports[student.id];
-                                  if (rep) setPreviewStudentReport(rep);
-                                }}
+                                onClick={() => handleOpenStudentRapotPreview(student)}
                                 className="p-1 text-emerald-700 hover:bg-emerald-100 rounded transition-colors cursor-pointer"
                                 title="Lihat Rapot Siswa"
                               >
@@ -2754,10 +3023,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const rep = reports[student.id];
-                                  if (rep) setPreviewStudentReport(rep);
-                                }}
+                                onClick={() => handleOpenStudentRapotPreview(student)}
                                 className="p-1 text-emerald-700 hover:bg-emerald-100 rounded transition-colors cursor-pointer"
                                 title="Lihat Rapot Siswa"
                               >
@@ -2820,7 +3086,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           <div className="flex items-center gap-2">
             <Info className="w-4 h-4 text-emerald-700" />
             <span>
-              Ketik angka penilaian (misal: <strong>90</strong>, <strong>85</strong>, atau <strong>-</strong>) langsung pada sel matriks, lalu klik <strong>"Simpan Semua ke Rapot"</strong> untuk sinkronisasi otomatis.
+              Setiap nilai Iqro' 1–6, Al-Qur'an, dan Tahfiz yang diisi atau diubah <strong>otomatis tersambung langsung ke Rapot</strong> & tersinkron ke perangkat lain.
             </span>
           </div>
           <div className="font-semibold text-slate-700">
@@ -2839,6 +3105,10 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           teacherName={currentTeacher?.name || teachers[0]?.name || 'Ustadz Pembimbing'}
           onUpdateSettings={onUpdateSettings}
           onUpdateReport={(studentId, updatedReport) => {
+            dirtyIqraStudentsRef.current.delete(studentId);
+            dirtyTahfizStudentsRef.current.delete(studentId);
+            dirtyAlQuranStudentsRef.current.delete(studentId);
+            pendingAutoSyncIdsRef.current.delete(studentId);
             onUpdateReport(studentId, updatedReport);
             setPreviewStudentReport(updatedReport);
           }}
@@ -2853,6 +3123,10 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           reportData={selectedStudentForGrading}
           teacherName={currentTeacher?.name || assignedTeacher.name}
           onSave={(updatedReport) => {
+            dirtyIqraStudentsRef.current.delete(updatedReport.student.id);
+            dirtyTahfizStudentsRef.current.delete(updatedReport.student.id);
+            dirtyAlQuranStudentsRef.current.delete(updatedReport.student.id);
+            pendingAutoSyncIdsRef.current.delete(updatedReport.student.id);
             onUpdateReport(updatedReport.student.id, updatedReport);
             setSelectedStudentForGrading(null);
             setSaveSuccessMsg(`Data nilai santri ${updatedReport.student.name} berhasil diperbarui!`);

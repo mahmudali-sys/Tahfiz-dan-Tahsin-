@@ -1,4 +1,4 @@
-import { StudentReportData, ExamResult, Student, TahsinGrade, TahfizSurahRecord } from '../types';
+import { StudentReportData, ExamResult, Student, TahsinGrade, TahfizSurahRecord, IqroMaterialAspect, IqroJilid } from '../types';
 import { QURAN_SURAHS } from './quranData';
 
 export interface TahsinAspectItem {
@@ -320,6 +320,76 @@ export const RENTANG_NILAI_STANDARDS = [
 
 export function getTahsinCurriculum(startJilid: number = 1): TahsinJilidGroup[] {
   return ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jilid >= startJilid);
+}
+
+const CANONICAL_TO_LEGACY_IQRA_KEY: Record<string, string> = {
+  j6_1: 'j5_9',
+  j6_2: 'j6_1',
+  j6_3: 'j6_2',
+  j6_4: 'j6_3',
+  j6_5: 'j6_4',
+  j6_6: 'j6_5',
+  j6_7: 'j6_6',
+};
+
+function normalizeAspectText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/['"`]/g, '')
+    .replace(/muqotho/g, 'muqath')
+    .replace(/harokat/g, 'harakat')
+    .replace(/kasroh/g, 'kasrah')
+    .replace(/dhommah/g, 'dhammah')
+    .replace(/qolqolah/g, 'qalqalah')
+    .replace(/qoshiroh/g, 'qashirah')
+    .replace(/qomariyyah/g, 'qamariyyah')
+    .replace(/mutsaqqol/g, 'mutsaqal')
+    .replace(/marbutoh/g, 'marbuthah')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export function findTahsinAspect(
+  aspects: IqroMaterialAspect[] | undefined,
+  canonicalAspectId: string,
+  aspectName: string
+): IqroMaterialAspect | undefined {
+  if (!aspects || aspects.length === 0) return undefined;
+
+  const isCanonical = aspects.some(
+    (a) => a.key === 'j6_7' || (a.key === 'j6_1' && a.name.toLowerCase().includes('idgham nun'))
+  );
+  const normTarget = normalizeAspectText(aspectName);
+
+  const byExactNormName = aspects.find((a) => normalizeAspectText(a.name) === normTarget);
+  if (byExactNormName) return byExactNormName;
+
+  const preferredKey = isCanonical
+    ? canonicalAspectId
+    : CANONICAL_TO_LEGACY_IQRA_KEY[canonicalAspectId] || canonicalAspectId;
+  const byKey = aspects.find((a) => a.key === preferredKey);
+  if (byKey) return byKey;
+
+  if (normTarget.length >= 10) {
+    const byNormPrefix = aspects.find((a) => {
+      const n = normalizeAspectText(a.name);
+      return n.includes(normTarget.slice(0, 14)) || normTarget.includes(n.slice(0, 14));
+    });
+    if (byNormPrefix) return byNormPrefix;
+  }
+
+  return undefined;
+}
+
+export function resolveTahsinAspectScore(
+  tahsin: TahsinGrade | undefined,
+  groupJilid: number,
+  aspect: TahsinAspectItem
+): number {
+  const found = findTahsinAspect(tahsin?.aspects, aspect.id, aspect.name);
+  if (found && found.score > 0) return found.score;
+  const jHist = tahsin?.jilidHistory?.[groupJilid as IqroJilid];
+  if (jHist?.score && jHist.score > 0) return jHist.score;
+  return aspect.defaultScore;
 }
 
 export interface AlQuranAutoEvaluationParams {
@@ -688,12 +758,24 @@ export function getExamResultRows(reportData: StudentReportData): ExamResultRow[
           });
         }
 
+        const computedLetter = getLetterScore(scoreVal);
+        const computedPredicate =
+          computedLetter === 'A'
+            ? 'Mumtaz'
+            : computedLetter === 'B'
+            ? 'Jayyid Jiddan'
+            : computedLetter === 'C'
+            ? 'Jayyid'
+            : computedLetter === 'D'
+            ? 'Maqbul'
+            : 'Rasib';
+
         return {
           no: idx + 1,
           subject: cleanSubject,
           score: scoreVal,
-          letterGrade: e.letterGrade || getLetterScore(scoreVal),
-          predicate: (e.predicate as any) || (getLetterScore(scoreVal) === 'A' ? 'Mumtaz' : getLetterScore(scoreVal) === 'B' ? 'Jayyid Jiddan' : getLetterScore(scoreVal) === 'C' ? 'Jayyid' : getLetterScore(scoreVal) === 'D' ? 'Maqbul' : 'Rasib'),
+          letterGrade: computedLetter,
+          predicate: computedPredicate,
           notes: noteText,
         };
       });

@@ -13,6 +13,7 @@ import {
   getExamResultRows,
   generateAlQuranExamAutoEvaluation,
   getAlQuranCapaianSuratAyat,
+  resolveTahsinAspectScore,
 } from '../data/alazharReportFormat';
 
 export function drawAlAzharLogo(doc: jsPDF, x: number, y: number, radius: number) {
@@ -262,15 +263,7 @@ export function generateRapotPDF(
       // Hitung rata-rata nilai jilid ini untuk catatan otomatis
       let jilidScoreSum = 0;
       jilidGroup.aspects.forEach((asp) => {
-        let sc = asp.defaultScore;
-        const found = tahsin.aspects?.find(
-          (a) => a.key === asp.id || a.name.toLowerCase().includes(asp.name.toLowerCase().slice(0, 10))
-        );
-        if (found) sc = found.score;
-        else if (jHist?.score && jHist.score > 0) {
-          sc = jHist.score;
-        }
-        jilidScoreSum += sc;
+        jilidScoreSum += resolveTahsinAspectScore(tahsin, jilidGroup.jilid, asp);
       });
       const jilidAvgScore = Math.round(jilidScoreSum / jilidRowsCount);
       jilidAutoNote = getAutomatedTahsinJilidNote(
@@ -292,14 +285,7 @@ export function generateRapotPDF(
         else if (aspect.id === 'alq_makhraj') scoreNum = alq?.makhrajScore ?? 93;
         else if (aspect.id === 'alq_kelancaran') scoreNum = alq?.kelancaranScore ?? 95;
       } else {
-        const found = tahsin.aspects?.find(
-          (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
-        );
-        if (found) {
-          scoreNum = found.score;
-        } else if (jHist?.score && jHist.score > 0) {
-          scoreNum = jHist.score;
-        }
+        scoreNum = resolveTahsinAspectScore(tahsin, jilidGroup.jilid, aspect);
       }
 
       const letterGrade = getLetterScore(scoreNum);

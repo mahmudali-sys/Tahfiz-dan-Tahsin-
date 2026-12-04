@@ -19,6 +19,7 @@ import {
   generateAlQuranExamAutoEvaluation,
   getAutomatedTahsinJilidNote,
   getLetterScore,
+  findTahsinAspect,
 } from '../data/alazharReportFormat';
 
 export interface ParsedStudentGradeRow {
@@ -96,11 +97,7 @@ function getAspectValueFromReport(
   aspectName: string
 ): number | '' {
   if (!report?.tahsin) return '';
-  const found = report.tahsin.aspects?.find(
-    (a) =>
-      a.key === aspectId ||
-      a.name.toLowerCase().includes(aspectName.toLowerCase().slice(0, 12))
-  );
+  const found = findTahsinAspect(report.tahsin.aspects, aspectId, aspectName);
   if (found && found.score > 0) return found.score;
   const hist = report.tahsin.jilidHistory?.[jilid as IqroJilid];
   if (hist && hist.score > 0) return hist.score;

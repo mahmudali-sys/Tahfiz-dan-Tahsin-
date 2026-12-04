@@ -13,6 +13,7 @@ import {
   getExamResultRows,
   generateAlQuranExamAutoEvaluation,
   getAlQuranCapaianSuratAyat,
+  resolveTahsinAspectScore,
 } from '../data/alazharReportFormat';
 import { IQRO_AMM_JILID_DATA } from '../data/iqroData';
 import { generateRapotPDF, isClassWithoutIqro } from '../utils/pdfGenerator';
@@ -636,21 +637,9 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                           });
                         } else {
                           // Hitung nilai rata-rata guru pada jilid ini untuk menghasilkan catatan otomatis
-                          const jilidScores = group.aspects.map((aspect) => {
-                            let sc = aspect.defaultScore;
-                            if (tahsin.aspects && tahsin.aspects.length > 0) {
-                              const found = tahsin.aspects.find(
-                                (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
-                              );
-                              if (found) sc = found.score;
-                              else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
-                                sc = tahsin.jilidHistory[group.jilid as any].score;
-                              }
-                            } else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
-                              sc = tahsin.jilidHistory[group.jilid as any].score;
-                            }
-                            return sc;
-                          });
+                          const jilidScores = group.aspects.map((aspect) =>
+                            resolveTahsinAspectScore(tahsin, group.jilid, aspect)
+                          );
                           const avgJilidScore = Math.round(jilidScores.reduce((a, b) => a + b, 0) / jilidScores.length);
                           jilidAutoNote = getAutomatedTahsinJilidNote(
                             group.jilid,
@@ -670,16 +659,8 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
                             if (aspect.id === 'alq_tajwid') scoreVal = alq?.tajwidScore ?? 94;
                             else if (aspect.id === 'alq_makhraj') scoreVal = alq?.makhrajScore ?? 93;
                             else if (aspect.id === 'alq_kelancaran') scoreVal = alq?.kelancaranScore ?? 95;
-                          } else if (tahsin.aspects && tahsin.aspects.length > 0) {
-                            const found = tahsin.aspects.find(
-                              (a) => a.key === aspect.id || a.name.toLowerCase().includes(aspect.name.toLowerCase().slice(0, 10))
-                            );
-                            if (found) scoreVal = found.score;
-                            else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
-                              scoreVal = tahsin.jilidHistory[group.jilid as any].score;
-                            }
-                          } else if (tahsin.jilidHistory && tahsin.jilidHistory[group.jilid as any]?.score) {
-                            scoreVal = tahsin.jilidHistory[group.jilid as any].score;
+                          } else {
+                            scoreVal = resolveTahsinAspectScore(tahsin, group.jilid, aspect);
                           }
 
                           const letterVal = getLetterScore(scoreVal);
