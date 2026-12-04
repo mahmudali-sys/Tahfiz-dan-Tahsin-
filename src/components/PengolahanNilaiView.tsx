@@ -24,8 +24,15 @@ import {
   Award,
   AlertCircle,
   Plus,
-  Upload
+  Upload,
+  Zap
 } from 'lucide-react';
+import {
+  ExcelQuickFillBar,
+  StudentQuickGradeModal,
+  IqraSectionFilter,
+  TahfizQuickTarget,
+} from './ExcelQuickFillBar';
 import {
   Student,
   StudentReportData,
@@ -159,6 +166,14 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   const [simakanStudent, setSimakanStudent] = useState<Student | null>(null);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+
+  // Fast grading / quick-fill controls for Iqro 1-6 & Tahfiz
+  const [showQuickFillBar, setShowQuickFillBar] = useState<boolean>(true);
+  const [iqraSectionFilter, setIqraSectionFilter] = useState<IqraSectionFilter>('all');
+  const [selectedIqraTarget, setSelectedIqraTarget] = useState<'all' | 1 | 2 | 3 | 4 | 5 | 6 | 'alquran'>(1);
+  const [selectedTahfizTarget, setSelectedTahfizTarget] = useState<TahfizQuickTarget>('juz30');
+  const [selectedTahfizSurah, setSelectedTahfizSurah] = useState<number>(114);
+  const [quickGradeStudent, setQuickGradeStudent] = useState<Student | null>(null);
 
   // Track student IDs with unsaved local matrix edits so remote updates refresh all other students cleanly
   const dirtyIqraStudentsRef = useRef<Set<string>>(new Set());
@@ -908,38 +923,311 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
-  // Quick batch fill standard values for empty cells
+  // Toggle/Open fast grading bar without browser confirm()
   const handleAutoFillPassingGrades = () => {
-    if (!confirm('Apakah Anda ingin mengisi nilai standar (90) untuk materi santri yang belum terisi?')) return;
+    if (activeSheet === 'absen' || activeSheet === 'rapot') {
+      setActiveSheet('iqra');
+      setShowQuickFillBar(true);
+    } else {
+      setShowQuickFillBar((prev) => !prev);
+    }
+  };
+
+  // Batch Quick-Fill for Iqro 1-6 & Al-Qur'an
+  const handleApplyIqraBatch = ({
+    target,
+    score,
+    overwrite,
+  }: {
+    target: 'all' | 1 | 2 | 3 | 4 | 5 | 6 | 'alquran';
+    score: string;
+    overwrite: boolean;
+  }) => {
+    if (target === 'alquran') {
+      const fallbackScore = score === '-' ? '-' : score;
+      setAlQuranMatrixData((prev) => {
+        const next = { ...prev };
+        filteredStudents.forEach((student) => {
+          dirtyAlQuranStudentsRef.current.add(student.id);
+          const cur = next[student.id] || {
+            tajwid: '94',
+            makhraj: '93',
+            kelancaran: '95',
+            capaianSuratAyat: getAlQuranCapaianSuratAyat(
+              student,
+              reports[student.id]?.tahsin,
+              reports[student.id]?.tahfizRecords
+            ),
+          };
+          next[student.id] = {
+            ...cur,
+            tajwid: overwrite || !cur.tajwid || cur.tajwid === '-' ? fallbackScore : cur.tajwid,
+            makhraj: overwrite || !cur.makhraj || cur.makhraj === '-' ? fallbackScore : cur.makhraj,
+            kelancaran: overwrite || !cur.kelancaran || cur.kelancaran === '-' ? fallbackScore : cur.kelancaran,
+          };
+        });
+        return next;
+      });
+      setSaveSuccessMsg(
+        score === '-'
+          ? `Nilai Ujian Al-Qur'an untuk ${filteredStudents.length} santri dikosongkan.`
+          : `Nilai Ujian Al-Qur'an (${score}) berhasil diisi ke ${filteredStudents.length} santri. Klik "Simpan Semua ke Rapot" untuk sinkronisasi.`
+      );
+      setTimeout(() => setSaveSuccessMsg(null), 4000);
+      return;
+    }
+
+    const targetSections =
+      target === 'all' ? IQRA_SECTIONS : IQRA_SECTIONS.filter((sec) => sec.jilid === target);
+
     setIqraMatrixData((prev) => {
       const next = { ...prev };
       filteredStudents.forEach((student) => {
-        if (!next[student.id]) next[student.id] = {};
-        IQRA_SECTIONS.forEach((sec) => {
+        dirtyIqraStudentsRef.current.add(student.id);
+        const rowCopy = { ...(next[student.id] || {}) };
+        targetSections.forEach((sec) => {
           sec.aspects.forEach((asp) => {
-            if (!next[student.id][asp.id] || next[student.id][asp.id] === '-') {
-              // only fill if student belongs to that level or higher
-              next[student.id][asp.id] = '90';
+            const cur = rowCopy[asp.id];
+            if (overwrite || !cur || cur === '-') {
+              rowCopy[asp.id] = score;
             }
           });
         });
+        next[student.id] = rowCopy;
       });
       return next;
     });
 
-    setAlQuranMatrixData((prev) => {
+    const numVal = parseInt(score, 10);
+    setIqraStatusData((prev) => {
       const next = { ...prev };
       filteredStudents.forEach((student) => {
-        const cur = next[student.id] || { tajwid: '94', makhraj: '93', kelancaran: '95', capaianSuratAyat: "QS. An-Naba': 1 - 40" };
-        next[student.id] = {
-          tajwid: cur.tajwid && cur.tajwid !== '-' ? cur.tajwid : '92',
-          makhraj: cur.makhraj && cur.makhraj !== '-' ? cur.makhraj : '91',
-          kelancaran: cur.kelancaran && cur.kelancaran !== '-' ? cur.kelancaran : '93',
-          capaianSuratAyat: cur.capaianSuratAyat || getAlQuranCapaianSuratAyat(student, reports[student.id]?.tahsin, reports[student.id]?.tahfizRecords),
-        };
+        const stCopy = { ...(next[student.id] || {}) };
+        targetSections.forEach((sec) => {
+          if (score === '-') {
+            if (overwrite) delete stCopy[sec.jilid];
+          } else if (overwrite || !stCopy[sec.jilid] || stCopy[sec.jilid] === '-') {
+            stCopy[sec.jilid] = !isNaN(numVal) && numVal < 80 ? sec.defaultFailStatus : sec.defaultPassStatus;
+          }
+        });
+        next[student.id] = stCopy;
       });
       return next;
     });
+
+    const label = target === 'all' ? 'Iqro 1–6' : `Iqro ${target}`;
+    setSaveSuccessMsg(
+      score === '-'
+        ? `Nilai ${label} untuk ${filteredStudents.length} santri dikosongkan.`
+        : `Nilai ${label} (${score}) berhasil diterapkan ke ${filteredStudents.length} santri. Klik "Simpan Semua ke Rapot" untuk sinkronisasi.`
+    );
+    setTimeout(() => setSaveSuccessMsg(null), 4000);
+  };
+
+  // Batch Quick-Fill for Tahfiz (per Juz, visible, or single Surah column)
+  const handleApplyTahfizBatch = ({
+    targetType,
+    surahNumber,
+    score,
+    overwrite,
+  }: {
+    targetType: TahfizQuickTarget;
+    surahNumber?: number;
+    score: string;
+    overwrite: boolean;
+  }) => {
+    let targetSurahs = TAHFIZ_SPREADSHEET_SURAHS;
+    let label = 'Surat Tahfiz';
+    if (targetType === 'juz30') {
+      targetSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.juz === 30);
+      label = 'Juz 30 (37 Surat)';
+    } else if (targetType === 'juz29') {
+      targetSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.juz === 29);
+      label = 'Juz 29 (11 Surat)';
+    } else if (targetType === 'juz28') {
+      targetSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.juz === 28);
+      label = 'Juz 28 (9 Surat)';
+    } else if (targetType === 'juz27') {
+      targetSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.juz === 27);
+      label = 'Juz 27 (7 Surat)';
+    } else if (targetType === 'juz26') {
+      targetSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.juz === 26);
+      label = 'Juz 26 (5 Surat)';
+    } else if (targetType === 'visible') {
+      targetSurahs = displayedTahfizSurahs;
+      label = 'Surat Tampil';
+    } else if (targetType === 'surah' && surahNumber) {
+      targetSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.surahNumber === surahNumber);
+      label = targetSurahs[0] ? `QS. ${targetSurahs[0].name}` : `Surat #${surahNumber}`;
+    }
+
+    setTahfizMatrixData((prev) => {
+      const next = { ...prev };
+      filteredStudents.forEach((student) => {
+        dirtyTahfizStudentsRef.current.add(student.id);
+        const rowCopy = { ...(next[student.id] || {}) };
+        targetSurahs.forEach((surah) => {
+          const cur = rowCopy[surah.surahNumber];
+          if (overwrite || !cur || cur === '-') {
+            rowCopy[surah.surahNumber] = score;
+          }
+        });
+        next[student.id] = rowCopy;
+      });
+      return next;
+    });
+
+    setSaveSuccessMsg(
+      score === '-'
+        ? `Nilai ${label} untuk ${filteredStudents.length} santri dikosongkan.`
+        : `Nilai ${label} (${score}) berhasil diisi ke ${filteredStudents.length} santri. Klik "Simpan Semua ke Rapot" untuk sinkronisasi.`
+    );
+    setTimeout(() => setSaveSuccessMsg(null), 4000);
+  };
+
+  // Single-student quick fill for Iqro 1-6 (+ optional Al-Qur'an)
+  const handleApplyStudentIqra = ({
+    studentId,
+    upToJilid,
+    onlySingleJilid,
+    score,
+    includeAlQuran,
+    statusType,
+  }: {
+    studentId: string;
+    upToJilid: 1 | 2 | 3 | 4 | 5 | 6;
+    onlySingleJilid: boolean;
+    score: string;
+    includeAlQuran: boolean;
+    statusType: 'naik' | 'tetap';
+  }) => {
+    const targetSections = onlySingleJilid
+      ? IQRA_SECTIONS.filter((s) => s.jilid === upToJilid)
+      : IQRA_SECTIONS.filter((s) => s.jilid <= upToJilid);
+
+    dirtyIqraStudentsRef.current.add(studentId);
+    setIqraMatrixData((prev) => {
+      const rowCopy = { ...(prev[studentId] || {}) };
+      targetSections.forEach((sec) => {
+        sec.aspects.forEach((asp) => {
+          rowCopy[asp.id] = score;
+        });
+      });
+      return { ...prev, [studentId]: rowCopy };
+    });
+
+    setIqraStatusData((prev) => {
+      const stCopy = { ...(prev[studentId] || {}) };
+      targetSections.forEach((sec) => {
+        if (score === '-') {
+          delete stCopy[sec.jilid];
+        } else if (sec.jilid === upToJilid) {
+          stCopy[sec.jilid] = statusType === 'naik' ? sec.defaultPassStatus : sec.defaultFailStatus;
+        } else {
+          stCopy[sec.jilid] = sec.defaultPassStatus;
+        }
+      });
+      return { ...prev, [studentId]: stCopy };
+    });
+
+    if (includeAlQuran) {
+      dirtyAlQuranStudentsRef.current.add(studentId);
+      const studentObj = students.find((s) => s.id === studentId);
+      setAlQuranMatrixData((prev) => {
+        const cur = prev[studentId] || {
+          tajwid: '94',
+          makhraj: '93',
+          kelancaran: '95',
+          capaianSuratAyat: getAlQuranCapaianSuratAyat(
+            studentObj,
+            reports[studentId]?.tahsin,
+            reports[studentId]?.tahfizRecords
+          ),
+        };
+        return {
+          ...prev,
+          [studentId]: {
+            ...cur,
+            tajwid: score,
+            makhraj: score,
+            kelancaran: score,
+          },
+        };
+      });
+    }
+
+    const stName = students.find((s) => s.id === studentId)?.name || 'Santri';
+    setSaveSuccessMsg(
+      `Nilai ${onlySingleJilid ? `Iqro ${upToJilid}` : `Iqro 1–${upToJilid}`} untuk ${stName} diisi (${score}).`
+    );
+    setTimeout(() => setSaveSuccessMsg(null), 3500);
+  };
+
+  // Single-student quick fill for Tahfiz (sequential from An-Naas up to target surah)
+  const handleApplyStudentTahfiz = ({
+    studentId,
+    upToSurahNumber,
+    score,
+    overwrite,
+  }: {
+    studentId: string;
+    upToSurahNumber: number;
+    score: string;
+    overwrite: boolean;
+  }) => {
+    dirtyTahfizStudentsRef.current.add(studentId);
+    const rangeSurahs = TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.surahNumber >= upToSurahNumber);
+    setTahfizMatrixData((prev) => {
+      const rowCopy = { ...(prev[studentId] || {}) };
+      rangeSurahs.forEach((s) => {
+        const cur = rowCopy[s.surahNumber];
+        if (overwrite || !cur || cur === '-') {
+          rowCopy[s.surahNumber] = score;
+        }
+      });
+      return { ...prev, [studentId]: rowCopy };
+    });
+    const stName = students.find((s) => s.id === studentId)?.name || 'Santri';
+    const targetName = TAHFIZ_SPREADSHEET_SURAHS.find((s) => s.surahNumber === upToSurahNumber)?.name || '';
+    setSaveSuccessMsg(
+      `Hafalan ${stName} (${rangeSurahs.length} surat s.d. QS. ${targetName}) diisi nilai ${score}.`
+    );
+    setTimeout(() => setSaveSuccessMsg(null), 3500);
+  };
+
+  // Quick toggle for NAIK/TETAP JILID without typing
+  const toggleIqraStatusQuick = (studentId: string, sec: (typeof IQRA_SECTIONS)[0]) => {
+    const current = iqraStatusData[studentId]?.[sec.jilid] || '';
+    const isCurrentlyNaik = current.toUpperCase().includes('NAIK');
+    handleIqraStatusChange(studentId, sec.jilid, isCurrentlyNaik ? sec.defaultFailStatus : sec.defaultPassStatus);
+  };
+
+  // Smooth Enter / ArrowUp / ArrowDown navigation down the same column
+  const handleGridKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    gridPrefix: 'iqra' | 'tahfiz',
+    rowIdx: number,
+    colKey: string | number
+  ) => {
+    if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const nextInput = document.querySelector<HTMLInputElement>(
+        `input[data-grid-cell="${gridPrefix}-${rowIdx + 1}-${colKey}"]`
+      );
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.select();
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prevInput = document.querySelector<HTMLInputElement>(
+        `input[data-grid-cell="${gridPrefix}-${rowIdx - 1}-${colKey}"]`
+      );
+      if (prevInput) {
+        prevInput.focus();
+        prevInput.select();
+      }
+    }
   };
 
   // Export all pengolahan nilai sheets to real Microsoft Excel (.xlsx) file
@@ -1216,6 +1504,15 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     return TAHFIZ_SPREADSHEET_SURAHS.filter((s) => s.juz === 27 || s.juz === 26);
   }, [tahfizJuzFilter]);
 
+  // Filtered Iqro sections for focused grading on iPad/Desktop
+  const displayedIqraSections = useMemo(() => {
+    if (iqraSectionFilter === 'all') return IQRA_SECTIONS;
+    if (iqraSectionFilter === 'alquran') return [];
+    return IQRA_SECTIONS.filter((sec) => sec.jilid === iqraSectionFilter);
+  }, [iqraSectionFilter]);
+
+  const showAlQuranSection = iqraSectionFilter === 'all' || iqraSectionFilter === 'alquran';
+
   return (
     <div className="space-y-4">
       {/* Top Application Bar with Back Button & Breadcrumbs */}
@@ -1271,11 +1568,16 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={handleAutoFillPassingGrades}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-slate-200"
-            title="Isi nilai standar 90 pada sel kosong"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
+              showQuickFillBar && (activeSheet === 'iqra' || activeSheet === 'tahfiz')
+                ? 'bg-amber-100 text-amber-900 border-amber-300'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+            }`}
+            title="Tampilkan atau sembunyikan bilah Isian Cepat Nilai Iqro' & Tahfiz"
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+            <Zap className="w-3.5 h-3.5 text-amber-600" />
             <span>Isi Cepat</span>
           </button>
 
@@ -1922,454 +2224,594 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           </div>
         )}
 
-        {/* TAB 1: NILAI IQRA (Matching IMG_1309.png exactly) */}
+        {/* TAB 1: NILAI IQRA & AL-QUR'AN */}
         {activeSheet === 'iqra' && (
-          <div className="overflow-x-auto max-h-[75vh]">
-            <table className="w-full border-collapse text-[11px] text-slate-800 select-none">
-              <thead className="sticky top-0 bg-slate-100 z-20 shadow-xs border-b border-black">
-                {/* Header Row 1: Jilid Group Banners & Al-Qur'an */}
-                <tr className="bg-slate-200/90 text-center font-bold text-slate-900">
-                  <th colSpan={5} className="border border-slate-300 py-1.5 px-2 bg-slate-300/80">
-                    IDENTITAS SANTRI
-                  </th>
-                  {IQRA_SECTIONS.map((sec) => (
+          <div>
+            {showQuickFillBar && (
+              <ExcelQuickFillBar
+                mode="iqra"
+                studentCount={filteredStudents.length}
+                selectedClass={selectedClass}
+                iqraSectionFilter={iqraSectionFilter}
+                onChangeIqraSectionFilter={setIqraSectionFilter}
+                selectedIqraTarget={selectedIqraTarget}
+                onChangeSelectedIqraTarget={setSelectedIqraTarget}
+                onApplyIqraBatch={handleApplyIqraBatch}
+                onSaveAllToReports={handleSaveAllToReports}
+              />
+            )}
+
+            <div className="overflow-x-auto max-h-[75vh]">
+              <table className="w-full border-collapse text-[11px] text-slate-800 select-none">
+                <thead className="sticky top-0 bg-slate-100 z-20 shadow-xs border-b border-black">
+                  {/* Header Row 1: Jilid Group Banners & Al-Qur'an */}
+                  <tr className="bg-slate-200/90 text-center font-bold text-slate-900">
                     <th
-                      key={sec.jilid}
-                      colSpan={sec.aspects.length + 3}
-                      className="border border-slate-400 py-1.5 px-2 bg-emerald-800 text-white tracking-wide"
+                      colSpan={2}
+                      className="sticky left-0 z-30 border border-slate-300 py-1.5 px-2 bg-slate-300 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]"
                     >
-                      {sec.label}
+                      SANTRI
                     </th>
-                  ))}
-                  {/* AL-QUR'AN (UJIAN TILAWAH & CAPAIAN) */}
-                  <th
-                    colSpan={6}
-                    className="border border-teal-600 py-1.5 px-2 bg-teal-800 text-white tracking-wide uppercase font-extrabold"
-                  >
-                    AL-QUR'AN (UJIAN TILAWAH & CAPAIAN)
-                  </th>
-                  <th rowSpan={2} className="border border-slate-400 py-2 px-3 bg-emerald-900 text-white font-bold text-center">
-                    Rata-Rata
-                  </th>
-                </tr>
-
-                {/* Header Row 2: Sub-aspects, Jumlah, Rerata, NAIK/TETAP JILID */}
-                <tr className="bg-slate-100 text-center font-semibold text-slate-800 text-[10px] leading-tight">
-                  <th className="border border-slate-300 py-2 px-1.5 w-10 text-center bg-slate-200">NO</th>
-                  <th className="border border-slate-300 py-2 px-2 w-28 text-left bg-slate-200">NIS</th>
-                  <th className="border border-slate-300 py-2 px-3 min-w-[190px] text-left bg-slate-200">NAMA</th>
-                  <th className="border border-slate-300 py-2 px-1 w-12 text-center bg-slate-200">L/P</th>
-                  <th className="border border-slate-300 py-2 px-1.5 w-14 text-center bg-slate-200">Kelompok</th>
-
-                  {/* Aspects per Jilid */}
-                  {IQRA_SECTIONS.map((sec) => (
-                    <React.Fragment key={`sub-${sec.jilid}`}>
-                      {sec.aspects.map((asp) => (
-                        <th
-                          key={asp.id}
-                          className="border border-slate-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-slate-50 font-normal hover:bg-slate-200 cursor-help"
-                          title={asp.name}
-                        >
-                          <div className="line-clamp-2">{asp.name}</div>
-                        </th>
-                      ))}
-                      <th className="border border-slate-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
-                        Jumlah
+                    <th colSpan={3} className="border border-slate-300 py-1.5 px-2 bg-slate-300/80">
+                      DETAIL
+                    </th>
+                    {displayedIqraSections.map((sec) => (
+                      <th
+                        key={sec.jilid}
+                        colSpan={sec.aspects.length + 3}
+                        onClick={() => {
+                          setShowQuickFillBar(true);
+                          setSelectedIqraTarget(sec.jilid);
+                        }}
+                        className={`border border-slate-400 py-1.5 px-2 tracking-wide cursor-pointer transition-colors ${
+                          selectedIqraTarget === sec.jilid
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-emerald-800 hover:bg-emerald-700 text-white'
+                        }`}
+                        title={`Klik untuk memilih ${sec.label} pada bilah Isian Cepat`}
+                      >
+                        {sec.label}
                       </th>
-                      <th className="border border-slate-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
-                        Rerata
+                    ))}
+                    {/* AL-QUR'AN (UJIAN TILAWAH & CAPAIAN) */}
+                    {showAlQuranSection && (
+                      <th
+                        colSpan={6}
+                        onClick={() => {
+                          setShowQuickFillBar(true);
+                          setSelectedIqraTarget('alquran');
+                        }}
+                        className="border border-teal-600 py-1.5 px-2 bg-teal-800 hover:bg-teal-700 text-white tracking-wide uppercase font-extrabold cursor-pointer"
+                        title="Klik untuk memilih Ujian Al-Qur'an pada bilah Isian Cepat"
+                      >
+                        AL-QUR'AN (UJIAN TILAWAH & CAPAIAN)
                       </th>
-                      <th className="border border-slate-300 py-2 px-2 min-w-[120px] bg-emerald-50 text-emerald-950 font-bold">
-                        NAIK/TETAP JILID
-                      </th>
-                    </React.Fragment>
-                  ))}
+                    )}
+                    <th rowSpan={2} className="border border-slate-400 py-2 px-3 bg-emerald-900 text-white font-bold text-center">
+                      Rata-Rata
+                    </th>
+                  </tr>
 
-                  {/* Aspects for Al-Qur'an (Tajwid, Makhorijul Huruf, Kelancaran, Rerata, Predikat, Capaian) */}
-                  <th
-                    className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
-                    title="Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)"
-                  >
-                    Tajwid
-                  </th>
-                  <th
-                    className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
-                    title="Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)"
-                  >
-                    Makhraj
-                  </th>
-                  <th
-                    className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
-                    title="Kelancaran (Kelancaran Tilawah, Waqaf & Ibtida')"
-                  >
-                    Kelancaran
-                  </th>
-                  <th className="border border-teal-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
-                    Rerata
-                  </th>
-                  <th className="border border-teal-300 py-2 px-1.5 w-16 bg-emerald-50 text-emerald-950 font-bold">
-                    Predikat
-                  </th>
-                  <th
-                    className="border border-teal-300 py-2 px-2 min-w-[175px] bg-teal-100/70 text-teal-950 font-extrabold"
-                    title="Capaian Surat & Ayat untuk dicetak otomatis di kolom keterangan rapot"
-                  >
-                    Capaian Surat & Ayat
-                  </th>
-                </tr>
-              </thead>
+                  {/* Header Row 2: Sub-aspects, Jumlah, Rerata, NAIK/TETAP JILID */}
+                  <tr className="bg-slate-100 text-center font-semibold text-slate-800 text-[10px] leading-tight">
+                    <th className="sticky left-0 z-30 border border-slate-300 py-2 px-1.5 w-10 min-w-[40px] text-center bg-slate-200">
+                      NO
+                    </th>
+                    <th className="sticky left-[40px] z-30 border border-slate-300 py-2 px-3 min-w-[205px] text-left bg-slate-200 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                      NAMA SANTRI
+                    </th>
+                    <th className="border border-slate-300 py-2 px-2 w-24 text-left bg-slate-200">NIS</th>
+                    <th className="border border-slate-300 py-2 px-1 w-10 text-center bg-slate-200">L/P</th>
+                    <th className="border border-slate-300 py-2 px-1.5 w-14 text-center bg-slate-200">Kelompok</th>
 
-              <tbody className="divide-y divide-slate-200 font-mono text-[11px]">
-                {filteredStudents.map((student, rowIdx) => {
-                  const sData = iqraMatrixData[student.id] || {};
-                  const overallAvg = getOverallIqraAverage(student.id);
-
-                  return (
-                    <tr
-                      key={student.id}
-                      className="hover:bg-amber-50/50 transition-colors group"
-                    >
-                      {/* NO */}
-                      <td className="border border-slate-300 py-1.5 px-1.5 text-center font-bold text-slate-500 bg-slate-50/60">
-                        {rowIdx + 1}
-                      </td>
-
-                      {/* NIS */}
-                      <td className="border border-slate-300 py-1.5 px-2 text-slate-700 font-medium">
-                        {student.nis}
-                      </td>
-
-                      {/* NAMA with Quick Preview Click */}
-                      <td className="border border-slate-300 py-1.5 px-3 font-sans font-semibold text-slate-900 whitespace-nowrap">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate">{student.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const rep = reports[student.id];
-                              if (rep) setPreviewStudentReport(rep);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-1 text-emerald-700 hover:bg-emerald-50 rounded transition-opacity cursor-pointer"
-                            title="Lihat Rapot Siswa"
+                    {/* Aspects per Jilid */}
+                    {displayedIqraSections.map((sec) => (
+                      <React.Fragment key={`sub-${sec.jilid}`}>
+                        {sec.aspects.map((asp) => (
+                          <th
+                            key={asp.id}
+                            className="border border-slate-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-slate-50 font-normal hover:bg-slate-200 cursor-help"
+                            title={asp.name}
                           >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                            <div className="line-clamp-2">{asp.name}</div>
+                          </th>
+                        ))}
+                        <th className="border border-slate-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
+                          Jumlah
+                        </th>
+                        <th className="border border-slate-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
+                          Rerata
+                        </th>
+                        <th className="border border-slate-300 py-2 px-2 min-w-[138px] bg-emerald-50 text-emerald-950 font-bold">
+                          NAIK/TETAP JILID
+                        </th>
+                      </React.Fragment>
+                    ))}
 
-                      {/* L/P */}
-                      <td className="border border-slate-300 py-1.5 px-1 text-center font-bold">
-                        <span className={`px-1 py-0.2 rounded text-[10px] ${student.gender === 'L' ? 'bg-blue-100 text-blue-800' : 'bg-pink-100 text-pink-800'}`}>
-                          {student.gender}
-                        </span>
-                      </td>
+                    {/* Aspects for Al-Qur'an */}
+                    {showAlQuranSection && (
+                      <>
+                        <th
+                          className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
+                          title="Tajwid (Kaidah Nun/Mim Sukun, Mad, Ghunnah & Ikhfa)"
+                        >
+                          Tajwid
+                        </th>
+                        <th
+                          className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
+                          title="Makhorijul Huruf (Kefasihan Artikulasi & Sifat Huruf)"
+                        >
+                          Makhraj
+                        </th>
+                        <th
+                          className="border border-teal-300 py-2 px-1.5 min-w-[70px] max-w-[85px] bg-teal-50 text-teal-950 font-bold hover:bg-teal-100 cursor-help"
+                          title="Kelancaran (Kelancaran Tilawah, Waqaf & Ibtida')"
+                        >
+                          Kelancaran
+                        </th>
+                        <th className="border border-teal-300 py-2 px-1.5 w-14 bg-amber-50 text-amber-900 font-bold">
+                          Rerata
+                        </th>
+                        <th className="border border-teal-300 py-2 px-1.5 w-16 bg-emerald-50 text-emerald-950 font-bold">
+                          Predikat
+                        </th>
+                        <th
+                          className="border border-teal-300 py-2 px-2 min-w-[175px] bg-teal-100/70 text-teal-950 font-extrabold"
+                          title="Capaian Surat & Ayat untuk dicetak otomatis di kolom keterangan rapot"
+                        >
+                          Capaian Surat & Ayat
+                        </th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
 
-                      {/* Kelompok */}
-                      <td className="border border-slate-300 py-1.5 px-1.5 text-center">
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
-                          {student.kelompok || '6'}
-                        </span>
-                      </td>
+                <tbody className="divide-y divide-slate-200 font-mono text-[11px]">
+                  {filteredStudents.map((student, rowIdx) => {
+                    const sData = iqraMatrixData[student.id] || {};
+                    const overallAvg = getOverallIqraAverage(student.id);
 
-                      {/* Jilid Sections */}
-                      {IQRA_SECTIONS.map((sec) => {
-                        const stats = getSectionStats(student.id, sec);
-                        const currentStatus =
-                          iqraStatusData[student.id]?.[sec.jilid] || stats.recommendedStatus;
+                    return (
+                      <tr
+                        key={student.id}
+                        className="hover:bg-amber-50/50 transition-colors group"
+                      >
+                        {/* NO (Sticky) */}
+                        <td className="sticky left-0 z-10 border border-slate-300 py-1.5 px-1.5 text-center font-bold text-slate-600 bg-slate-50 tabular-nums">
+                          {rowIdx + 1}
+                        </td>
 
-                        return (
-                          <React.Fragment key={`cells-${student.id}-${sec.jilid}`}>
-                            {sec.aspects.map((asp) => {
-                              const val = sData[asp.id] || '-';
-                              const isFilled = val !== '-' && val !== '';
+                        {/* NAMA (Sticky) with Quick-Fill + Preview */}
+                        <td className="sticky left-[40px] z-10 border border-slate-300 py-1 px-2.5 font-sans font-semibold text-slate-900 whitespace-nowrap bg-white group-hover:bg-amber-50 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate max-w-[140px]" title={student.name}>
+                              {student.name}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setQuickGradeStudent(student)}
+                                className="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-700 text-emerald-800 hover:text-white border border-emerald-300 rounded transition-colors cursor-pointer inline-flex items-center gap-0.5"
+                                title="Isian cepat seluruh jilid untuk santri ini"
+                              >
+                                <Zap className="w-2.5 h-2.5" />
+                                <span>Isi</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const rep = reports[student.id];
+                                  if (rep) setPreviewStudentReport(rep);
+                                }}
+                                className="p-1 text-emerald-700 hover:bg-emerald-100 rounded transition-colors cursor-pointer"
+                                title="Lihat Rapot Siswa"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </td>
 
-                              return (
-                                <td
-                                  key={`c-${asp.id}`}
-                                  className={`border border-slate-300 p-0 text-center ${
-                                    isFilled ? 'bg-white' : 'bg-slate-50/40 text-slate-400'
-                                  }`}
-                                >
+                        {/* NIS */}
+                        <td className="border border-slate-300 py-1.5 px-2 text-slate-700 font-medium tabular-nums">
+                          {student.nis}
+                        </td>
+
+                        {/* L/P */}
+                        <td className="border border-slate-300 py-1.5 px-1 text-center font-bold">
+                          <span className={`px-1 py-0.2 rounded text-[10px] ${student.gender === 'L' ? 'bg-blue-100 text-blue-800' : 'bg-pink-100 text-pink-800'}`}>
+                            {student.gender}
+                          </span>
+                        </td>
+
+                        {/* Kelompok */}
+                        <td className="border border-slate-300 py-1.5 px-1.5 text-center">
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
+                            {student.kelompok || '6'}
+                          </span>
+                        </td>
+
+                        {/* Jilid Sections */}
+                        {displayedIqraSections.map((sec) => {
+                          const stats = getSectionStats(student.id, sec);
+                          const currentStatus =
+                            iqraStatusData[student.id]?.[sec.jilid] || stats.recommendedStatus;
+
+                          return (
+                            <React.Fragment key={`cells-${student.id}-${sec.jilid}`}>
+                              {sec.aspects.map((asp) => {
+                                const val = sData[asp.id] || '-';
+                                const isFilled = val !== '-' && val !== '';
+
+                                return (
+                                  <td
+                                    key={`c-${asp.id}`}
+                                    className={`border border-slate-300 p-0 text-center ${
+                                      isFilled ? 'bg-white' : 'bg-slate-50/40 text-slate-400'
+                                    }`}
+                                  >
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      data-grid-cell={`iqra-${rowIdx}-${asp.id}`}
+                                      value={val}
+                                      onFocus={(e) => e.currentTarget.select()}
+                                      onKeyDown={(e) => handleGridKeyDown(e, 'iqra', rowIdx, asp.id)}
+                                      onChange={(e) => handleIqraCellChange(student.id, asp.id, e.target.value)}
+                                      className="w-full h-9 text-center bg-transparent border-0 focus:ring-2 focus:ring-emerald-500 font-mono tabular-nums text-[11px] text-slate-900 focus:bg-white"
+                                    />
+                                  </td>
+                                );
+                              })}
+
+                              {/* Jumlah */}
+                              <td className="border border-slate-300 py-1.5 px-1 text-center font-bold bg-amber-50/40 text-slate-800 tabular-nums">
+                                {stats.jumlah}
+                              </td>
+
+                              {/* Rerata */}
+                              <td className="border border-slate-300 py-1.5 px-1 text-center font-bold bg-amber-50/40 text-slate-900 tabular-nums">
+                                {stats.rerata}
+                              </td>
+
+                              {/* NAIK/TETAP JILID + 1-Tap Toggle */}
+                              <td className="border border-slate-300 p-0 bg-emerald-50/30 text-center font-sans text-[10px]">
+                                <div className="flex items-center">
                                   <input
                                     type="text"
-                                    value={val}
-                                    onChange={(e) => handleIqraCellChange(student.id, asp.id, e.target.value)}
-                                    className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-emerald-500 font-mono text-[11px] text-slate-900 focus:bg-white"
+                                    value={currentStatus}
+                                    onChange={(e) => handleIqraStatusChange(student.id, sec.jilid, e.target.value)}
+                                    className={`w-full h-9 px-1 text-center font-semibold bg-transparent border-0 focus:ring-2 focus:ring-emerald-500 ${
+                                      currentStatus.includes('NAIK')
+                                        ? 'text-emerald-800 font-bold'
+                                        : currentStatus.includes('TETAP')
+                                        ? 'text-amber-800'
+                                        : 'text-slate-400'
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleIqraStatusQuick(student.id, sec)}
+                                    className="h-9 px-1.5 text-[9px] font-bold border-l border-slate-200 bg-slate-100 hover:bg-emerald-700 hover:text-white text-slate-700 cursor-pointer shrink-0 transition-colors"
+                                    title="Ketuk untuk ganti cepat antara NAIK / TETAP JILID"
+                                  >
+                                    Ganti
+                                  </button>
+                                </div>
+                              </td>
+                            </React.Fragment>
+                          );
+                        })}
+
+                        {/* Al-Qur'an Cells & Capaian */}
+                        {showAlQuranSection &&
+                          (() => {
+                            const alq = alQuranMatrixData[student.id] || {
+                              tajwid: '94',
+                              makhraj: '93',
+                              kelancaran: '95',
+                              capaianSuratAyat: "QS. An-Naba': 1 - 40",
+                            };
+                            const stats = getAlQuranStats(student.id);
+
+                            return (
+                              <React.Fragment key={`alq-${student.id}`}>
+                                {/* Tajwid */}
+                                <td className="border border-teal-300 p-0 text-center bg-white">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    data-grid-cell={`iqra-${rowIdx}-alq_tajwid`}
+                                    value={alq.tajwid}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    onKeyDown={(e) => handleGridKeyDown(e, 'iqra', rowIdx, 'alq_tajwid')}
+                                    onChange={(e) => handleAlQuranCellChange(student.id, 'tajwid', e.target.value)}
+                                    className="w-full h-9 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono tabular-nums text-[11px] text-slate-900 focus:bg-white"
+                                    title="Nilai Tajwid Al-Qur'an (0-100)"
                                   />
                                 </td>
-                              );
-                            })}
 
-                            {/* Jumlah */}
-                            <td className="border border-slate-300 py-1.5 px-1 text-center font-bold bg-amber-50/40 text-slate-800">
-                              {stats.jumlah}
-                            </td>
+                                {/* Makhraj */}
+                                <td className="border border-teal-300 p-0 text-center bg-white">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    data-grid-cell={`iqra-${rowIdx}-alq_makhraj`}
+                                    value={alq.makhraj}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    onKeyDown={(e) => handleGridKeyDown(e, 'iqra', rowIdx, 'alq_makhraj')}
+                                    onChange={(e) => handleAlQuranCellChange(student.id, 'makhraj', e.target.value)}
+                                    className="w-full h-9 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono tabular-nums text-[11px] text-slate-900 focus:bg-white"
+                                    title="Nilai Makhorijul Huruf Al-Qur'an (0-100)"
+                                  />
+                                </td>
 
-                            {/* Rerata */}
-                            <td className="border border-slate-300 py-1.5 px-1 text-center font-bold bg-amber-50/40 text-slate-900">
-                              {stats.rerata}
-                            </td>
+                                {/* Kelancaran */}
+                                <td className="border border-teal-300 p-0 text-center bg-white">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    data-grid-cell={`iqra-${rowIdx}-alq_kelancaran`}
+                                    value={alq.kelancaran}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    onKeyDown={(e) => handleGridKeyDown(e, 'iqra', rowIdx, 'alq_kelancaran')}
+                                    onChange={(e) => handleAlQuranCellChange(student.id, 'kelancaran', e.target.value)}
+                                    className="w-full h-9 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono tabular-nums text-[11px] text-slate-900 focus:bg-white"
+                                    title="Nilai Kelancaran Al-Qur'an (0-100)"
+                                  />
+                                </td>
 
-                            {/* NAIK/TETAP JILID */}
-                            <td className="border border-slate-300 p-0 bg-emerald-50/30 text-center font-sans text-[10px]">
-                              <input
-                                type="text"
-                                value={currentStatus}
-                                onChange={(e) => handleIqraStatusChange(student.id, sec.jilid, e.target.value)}
-                                className={`w-full h-8 px-1 text-center font-semibold border-0 focus:ring-2 focus:ring-emerald-500 ${
-                                  currentStatus.includes('NAIK')
-                                    ? 'text-emerald-800 font-bold'
-                                    : currentStatus.includes('TETAP')
-                                    ? 'text-amber-800'
-                                    : 'text-slate-400'
-                                }`}
-                              />
-                            </td>
-                          </React.Fragment>
-                        );
-                      })}
+                                {/* Rerata Al-Qur'an */}
+                                <td className="border border-teal-300 py-1.5 px-1 text-center font-bold bg-amber-50/60 text-slate-900 tabular-nums">
+                                  {stats.rerata}
+                                </td>
 
-                      {/* Al-Qur'an Cells & Capaian (Tajwid, Makhraj, Kelancaran, Rerata, Predikat, Capaian) */}
-                      {(() => {
-                        const alq = alQuranMatrixData[student.id] || {
-                          tajwid: '94',
-                          makhraj: '93',
-                          kelancaran: '95',
-                          capaianSuratAyat: "QS. An-Naba': 1 - 40",
-                        };
-                        const stats = getAlQuranStats(student.id);
+                                {/* Predikat */}
+                                <td className="border border-teal-300 py-1.5 px-1 text-center font-bold bg-emerald-50/50">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${getPredicateColor(
+                                      stats.predikat as any
+                                    )}`}
+                                  >
+                                    {stats.predikat}
+                                  </span>
+                                </td>
 
-                        return (
-                          <React.Fragment key={`alq-${student.id}`}>
-                            {/* Tajwid */}
-                            <td className="border border-teal-300 p-0 text-center bg-white">
-                              <input
-                                type="text"
-                                value={alq.tajwid}
-                                onChange={(e) => handleAlQuranCellChange(student.id, 'tajwid', e.target.value)}
-                                className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono text-[11px] text-slate-900 focus:bg-white"
-                                title="Nilai Tajwid Al-Qur'an (0-100)"
-                              />
-                            </td>
+                                {/* Capaian Surat & Ayat */}
+                                <td className="border border-teal-300 p-0 bg-teal-50/40 text-center font-sans text-[10px]">
+                                  <div className="flex items-center">
+                                    <input
+                                      type="text"
+                                      value={alq.capaianSuratAyat}
+                                      onChange={(e) => handleAlQuranCellChange(student.id, 'capaianSuratAyat', e.target.value)}
+                                      placeholder="QS. Surat: Ayat..."
+                                      className="w-full h-9 px-1.5 text-center font-bold text-teal-950 border-0 focus:ring-1 focus:ring-teal-500 bg-transparent focus:bg-white truncate"
+                                      title="Capaian Surat & Ayat untuk dicetak otomatis di kolom keterangan rapot"
+                                    />
+                                    <select
+                                      onChange={(e) => {
+                                        const sNum = Number(e.target.value);
+                                        const sMeta = QURAN_SURAHS.find((s) => s.number === sNum);
+                                        if (sMeta) {
+                                          handleAlQuranCellChange(student.id, 'capaianSuratAyat', `QS. ${sMeta.name}: 1 - ${sMeta.totalAyat}`);
+                                        }
+                                      }}
+                                      value=""
+                                      className="h-9 w-7 bg-teal-100 hover:bg-teal-200 text-teal-900 border-l border-teal-300 cursor-pointer text-[10px] shrink-0 font-bold"
+                                      title="Pilih langsung dari 114 Surat Al-Qur'an"
+                                    >
+                                      <option value="" disabled>▼</option>
+                                      <optgroup label="Juz 30 (Surat 78 - 114)">
+                                        {QURAN_SURAHS.filter((s) => s.juz === 30).map((s) => (
+                                          <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                        ))}
+                                      </optgroup>
+                                      <optgroup label="Juz 29 (Surat 67 - 77)">
+                                        {QURAN_SURAHS.filter((s) => s.juz === 29).map((s) => (
+                                          <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                        ))}
+                                      </optgroup>
+                                      <optgroup label="Juz 28 (Surat 58 - 66)">
+                                        {QURAN_SURAHS.filter((s) => s.juz === 28).map((s) => (
+                                          <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                        ))}
+                                      </optgroup>
+                                      <optgroup label="Juz 26 & 27 (Surat 46 - 57)">
+                                        {QURAN_SURAHS.filter((s) => s.juz === 26 || s.juz === 27).map((s) => (
+                                          <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                        ))}
+                                      </optgroup>
+                                      <optgroup label="Juz 1 s.d. 25 (Surat 1 - 45)">
+                                        {QURAN_SURAHS.filter((s) => s.juz < 26).map((s) => (
+                                          <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
+                                        ))}
+                                      </optgroup>
+                                    </select>
+                                  </div>
+                                </td>
+                              </React.Fragment>
+                            );
+                          })()}
 
-                            {/* Makhraj */}
-                            <td className="border border-teal-300 p-0 text-center bg-white">
-                              <input
-                                type="text"
-                                value={alq.makhraj}
-                                onChange={(e) => handleAlQuranCellChange(student.id, 'makhraj', e.target.value)}
-                                className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono text-[11px] text-slate-900 focus:bg-white"
-                                title="Nilai Makhorijul Huruf Al-Qur'an (0-100)"
-                              />
-                            </td>
-
-                            {/* Kelancaran */}
-                            <td className="border border-teal-300 p-0 text-center bg-white">
-                              <input
-                                type="text"
-                                value={alq.kelancaran}
-                                onChange={(e) => handleAlQuranCellChange(student.id, 'kelancaran', e.target.value)}
-                                className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-teal-500 font-mono text-[11px] text-slate-900 focus:bg-white"
-                                title="Nilai Kelancaran Al-Qur'an (0-100)"
-                              />
-                            </td>
-
-                            {/* Rerata Al-Qur'an */}
-                            <td className="border border-teal-300 py-1.5 px-1 text-center font-bold bg-amber-50/60 text-slate-900">
-                              {stats.rerata}
-                            </td>
-
-                            {/* Predikat */}
-                            <td className="border border-teal-300 py-1.5 px-1 text-center font-bold bg-emerald-50/50">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${getPredicateColor(
-                                  stats.predikat as any
-                                )}`}
-                              >
-                                {stats.predikat}
-                              </span>
-                            </td>
-
-                            {/* Capaian Surat & Ayat (Editable with 114 Surahs Picker Dropdown) */}
-                            <td className="border border-teal-300 p-0 bg-teal-50/40 text-center font-sans text-[10px]">
-                              <div className="flex items-center">
-                                <input
-                                  type="text"
-                                  value={alq.capaianSuratAyat}
-                                  onChange={(e) => handleAlQuranCellChange(student.id, 'capaianSuratAyat', e.target.value)}
-                                  placeholder="QS. Surat: Ayat..."
-                                  className="w-full h-8 px-1.5 text-center font-bold text-teal-950 border-0 focus:ring-1 focus:ring-teal-500 bg-transparent focus:bg-white truncate"
-                                  title="Capaian Surat & Ayat (bisa diketik manual atau dipilih lewat tombol panah)"
-                                />
-                                <select
-                                  onChange={(e) => {
-                                    const sNum = Number(e.target.value);
-                                    const sMeta = QURAN_SURAHS.find((s) => s.number === sNum);
-                                    if (sMeta) {
-                                      handleAlQuranCellChange(student.id, 'capaianSuratAyat', `QS. ${sMeta.name}: 1 - ${sMeta.totalAyat}`);
-                                    }
-                                  }}
-                                  value=""
-                                  className="h-8 w-6 bg-teal-100 hover:bg-teal-200 text-teal-900 border-l border-teal-300 cursor-pointer text-[10px] shrink-0 font-bold"
-                                  title="Pilih langsung dari 114 Surat Al-Qur'an"
-                                >
-                                  <option value="" disabled>▼</option>
-                                  <optgroup label="Juz 30 (Surat 78 - 114)">
-                                    {QURAN_SURAHS.filter((s) => s.juz === 30).map((s) => (
-                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="Juz 29 (Surat 67 - 77)">
-                                    {QURAN_SURAHS.filter((s) => s.juz === 29).map((s) => (
-                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="Juz 28 (Surat 58 - 66)">
-                                    {QURAN_SURAHS.filter((s) => s.juz === 28).map((s) => (
-                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="Juz 26 & 27 (Surat 46 - 57)">
-                                    {QURAN_SURAHS.filter((s) => s.juz === 26 || s.juz === 27).map((s) => (
-                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="Juz 1 s.d. 25 (Surat 1 - 45)">
-                                    {QURAN_SURAHS.filter((s) => s.juz < 26).map((s) => (
-                                      <option key={s.number} value={s.number}>No {s.number}. QS. {s.name} (1-{s.totalAyat})</option>
-                                    ))}
-                                  </optgroup>
-                                </select>
-                              </div>
-                            </td>
-                          </React.Fragment>
-                        );
-                      })()}
-
-                      {/* Rata-Rata Total */}
-                      <td className="border border-slate-300 py-1.5 px-2 text-center font-bold font-mono text-emerald-950 bg-emerald-50/60">
-                        {overallAvg}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        {/* Rata-Rata Total */}
+                        <td className="border border-slate-300 py-1.5 px-2 text-center font-bold font-mono tabular-nums text-emerald-950 bg-emerald-50/60">
+                          {overallAvg}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
-        {/* TAB 2: tAHFIZ (Matching IMG_1310.png exactly) */}
+        {/* TAB 2: tAHFIZ */}
         {activeSheet === 'tahfiz' && (
-          <div className="overflow-x-auto max-h-[75vh]">
-            <table className="w-full border-collapse text-[11px] text-slate-800 select-none">
-              <thead className="sticky top-0 bg-slate-100 z-20 shadow-xs border-b border-black">
-                {/* Header Row 1: REKAP NILAI RAPORT PESERTA DIDIK - HAFALAN */}
-                <tr className="bg-slate-200 text-center font-bold text-slate-900">
-                  <th colSpan={4} className="border border-slate-300 py-1.5 px-2 bg-slate-300/80">
-                    IDENTITAS
-                  </th>
-                  <th
-                    colSpan={displayedTahfizSurahs.length}
-                    className="border border-slate-400 py-1.5 px-2 bg-emerald-800 text-white tracking-widest uppercase"
-                  >
-                    Hafalan Al-Qur'an (Surat & Nilai Mutqin)
-                  </th>
-                </tr>
+          <div>
+            {showQuickFillBar && (
+              <ExcelQuickFillBar
+                mode="tahfiz"
+                studentCount={filteredStudents.length}
+                selectedClass={selectedClass}
+                selectedTahfizTarget={selectedTahfizTarget}
+                onChangeSelectedTahfizTarget={setSelectedTahfizTarget}
+                selectedTahfizSurah={selectedTahfizSurah}
+                onChangeSelectedTahfizSurah={setSelectedTahfizSurah}
+                onApplyTahfizBatch={handleApplyTahfizBatch}
+                onSaveAllToReports={handleSaveAllToReports}
+              />
+            )}
 
-                {/* Header Row 2: Surah Names with Color bands from IMG_1310 */}
-                <tr className="text-center font-bold text-[10px]">
-                  <th className="border border-slate-300 py-2 px-1.5 w-10 text-center bg-slate-200">No</th>
-                  <th className="border border-slate-300 py-2 px-2 w-28 text-left bg-slate-200">No Induk</th>
-                  <th className="border border-slate-300 py-2 px-3 min-w-[190px] text-left bg-slate-200">Nama</th>
-                  <th className="border border-slate-300 py-2 px-1 w-12 text-center bg-slate-200">L/P</th>
-
-                  {displayedTahfizSurahs.map((surah) => (
+            <div className="overflow-x-auto max-h-[75vh]">
+              <table className="w-full border-collapse text-[11px] text-slate-800 select-none">
+                <thead className="sticky top-0 bg-slate-100 z-20 shadow-xs border-b border-black">
+                  {/* Header Row 1 */}
+                  <tr className="bg-slate-200 text-center font-bold text-slate-900">
                     <th
-                      key={surah.surahNumber}
-                      className={`border border-slate-300 py-2 px-1 min-w-[45px] max-w-[55px] font-semibold text-center ${surah.groupBg} ${surah.groupColor}`}
-                      title={`No ${surah.surahNumber}. ${surah.name} (Juz ${surah.juz})`}
+                      colSpan={2}
+                      className="sticky left-0 z-30 border border-slate-300 py-1.5 px-2 bg-slate-300 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]"
                     >
-                      <div className="text-[9px] truncate max-w-[50px] mx-auto">
-                        {surah.name}
-                      </div>
-                      <div className="text-[8px] opacity-80">J.{surah.juz}</div>
+                      SANTRI
                     </th>
-                  ))}
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-slate-200 font-mono text-[11px]">
-                {filteredStudents.map((student, rowIdx) => {
-                  const sTahfiz = tahfizMatrixData[student.id] || {};
-
-                  return (
-                    <tr
-                      key={student.id}
-                      className="hover:bg-amber-50/50 transition-colors group"
+                    <th colSpan={2} className="border border-slate-300 py-1.5 px-2 bg-slate-300/80">
+                      DETAIL
+                    </th>
+                    <th
+                      colSpan={displayedTahfizSurahs.length}
+                      className="border border-slate-400 py-1.5 px-2 bg-emerald-800 text-white tracking-widest uppercase"
                     >
-                      {/* No */}
-                      <td className="border border-slate-300 py-1.5 px-1.5 text-center font-bold text-slate-500 bg-slate-50/60">
-                        {rowIdx + 1}
-                      </td>
+                      Hafalan Al-Qur'an (Klik Nama Surat untuk Isi Cepat 1 Kolom)
+                    </th>
+                  </tr>
 
-                      {/* No Induk */}
-                      <td className="border border-slate-300 py-1.5 px-2 text-slate-700 font-medium">
-                        {student.nis}
-                      </td>
+                  {/* Header Row 2: Surah Names */}
+                  <tr className="text-center font-bold text-[10px]">
+                    <th className="sticky left-0 z-30 border border-slate-300 py-2 px-1.5 w-10 min-w-[40px] text-center bg-slate-200">
+                      No
+                    </th>
+                    <th className="sticky left-[40px] z-30 border border-slate-300 py-2 px-3 min-w-[205px] text-left bg-slate-200 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                      Nama Santri
+                    </th>
+                    <th className="border border-slate-300 py-2 px-2 w-24 text-left bg-slate-200">No Induk</th>
+                    <th className="border border-slate-300 py-2 px-1 w-10 text-center bg-slate-200">L/P</th>
 
-                      {/* Nama */}
-                      <td className="border border-slate-300 py-1.5 px-3 font-sans font-semibold text-slate-900 whitespace-nowrap">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate">{student.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const rep = reports[student.id];
-                              if (rep) setPreviewStudentReport(rep);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-1 text-emerald-700 hover:bg-emerald-50 rounded transition-opacity cursor-pointer"
-                            title="Lihat Rapot Siswa"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                    {displayedTahfizSurahs.map((surah) => {
+                      const isSelectedCol =
+                        selectedTahfizTarget === 'surah' && selectedTahfizSurah === surah.surahNumber;
+                      return (
+                        <th
+                          key={surah.surahNumber}
+                          onClick={() => {
+                            setShowQuickFillBar(true);
+                            setSelectedTahfizTarget('surah');
+                            setSelectedTahfizSurah(surah.surahNumber);
+                          }}
+                          className={`border border-slate-300 py-2 px-1 min-w-[48px] max-w-[58px] font-semibold text-center cursor-pointer transition-all ${surah.groupBg} ${surah.groupColor} ${
+                            isSelectedCol ? 'ring-2 ring-inset ring-slate-950 brightness-110' : 'hover:brightness-95'
+                          }`}
+                          title={`Klik untuk mengisi cepat kolom QS. ${surah.name} (Juz ${surah.juz}) ke semua santri`}
+                        >
+                          <div className="text-[9px] truncate max-w-[52px] mx-auto">
+                            {surah.name}
+                          </div>
+                          <div className="text-[8px] opacity-80">J.{surah.juz}</div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
 
-                      {/* L/P */}
-                      <td className="border border-slate-300 py-1.5 px-1 text-center font-bold">
-                        <span className={`px-1 py-0.2 rounded text-[10px] ${student.gender === 'L' ? 'bg-blue-100 text-blue-800' : 'bg-pink-100 text-pink-800'}`}>
-                          {student.gender}
-                        </span>
-                      </td>
+                <tbody className="divide-y divide-slate-200 font-mono text-[11px]">
+                  {filteredStudents.map((student, rowIdx) => {
+                    const sTahfiz = tahfizMatrixData[student.id] || {};
 
-                      {/* Surah Score Cells */}
-                      {displayedTahfizSurahs.map((surah) => {
-                        const val = sTahfiz[surah.surahNumber] || '-';
-                        const isFilled = val !== '-' && val !== '';
+                    return (
+                      <tr
+                        key={student.id}
+                        className="hover:bg-amber-50/50 transition-colors group"
+                      >
+                        {/* No (Sticky) */}
+                        <td className="sticky left-0 z-10 border border-slate-300 py-1.5 px-1.5 text-center font-bold text-slate-600 bg-slate-50 tabular-nums">
+                          {rowIdx + 1}
+                        </td>
 
-                        return (
-                          <td
-                            key={`tahfiz-${student.id}-${surah.surahNumber}`}
-                            className={`border border-slate-300 p-0 text-center ${
-                              isFilled ? 'bg-emerald-50/40 text-emerald-950 font-bold' : 'bg-slate-50/30 text-slate-400'
-                            }`}
-                          >
-                            <input
-                              type="text"
-                              value={val}
-                              onChange={(e) =>
-                                handleTahfizCellChange(student.id, surah.surahNumber, e.target.value)
-                              }
-                              className="w-full h-8 text-center bg-transparent border-0 focus:ring-2 focus:ring-emerald-500 font-mono text-[11px] text-slate-900 focus:bg-white"
-                            />
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        {/* Nama (Sticky) with Quick-Fill + Preview */}
+                        <td className="sticky left-[40px] z-10 border border-slate-300 py-1 px-2.5 font-sans font-semibold text-slate-900 whitespace-nowrap bg-white group-hover:bg-amber-50 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate max-w-[140px]" title={student.name}>
+                              {student.name}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setQuickGradeStudent(student)}
+                                className="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-700 text-emerald-800 hover:text-white border border-emerald-300 rounded transition-colors cursor-pointer inline-flex items-center gap-0.5"
+                                title="Isi cepat hafalan berurutan untuk santri ini"
+                              >
+                                <Zap className="w-2.5 h-2.5" />
+                                <span>Isi</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const rep = reports[student.id];
+                                  if (rep) setPreviewStudentReport(rep);
+                                }}
+                                className="p-1 text-emerald-700 hover:bg-emerald-100 rounded transition-colors cursor-pointer"
+                                title="Lihat Rapot Siswa"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* No Induk */}
+                        <td className="border border-slate-300 py-1.5 px-2 text-slate-700 font-medium tabular-nums">
+                          {student.nis}
+                        </td>
+
+                        {/* L/P */}
+                        <td className="border border-slate-300 py-1.5 px-1 text-center font-bold">
+                          <span className={`px-1 py-0.2 rounded text-[10px] ${student.gender === 'L' ? 'bg-blue-100 text-blue-800' : 'bg-pink-100 text-pink-800'}`}>
+                            {student.gender}
+                          </span>
+                        </td>
+
+                        {/* Surah Score Cells */}
+                        {displayedTahfizSurahs.map((surah) => {
+                          const val = sTahfiz[surah.surahNumber] || '-';
+                          const isFilled = val !== '-' && val !== '';
+
+                          return (
+                            <td
+                              key={`tahfiz-${student.id}-${surah.surahNumber}`}
+                              className={`border border-slate-300 p-0 text-center ${
+                                isFilled ? 'bg-emerald-50/40 text-emerald-950 font-bold' : 'bg-slate-50/30 text-slate-400'
+                              }`}
+                            >
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                data-grid-cell={`tahfiz-${rowIdx}-${surah.surahNumber}`}
+                                value={val}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onKeyDown={(e) => handleGridKeyDown(e, 'tahfiz', rowIdx, surah.surahNumber)}
+                                onChange={(e) =>
+                                  handleTahfizCellChange(student.id, surah.surahNumber, e.target.value)
+                                }
+                                className="w-full h-9 text-center bg-transparent border-0 focus:ring-2 focus:ring-emerald-500 font-mono tabular-nums text-[11px] text-slate-900 focus:bg-white"
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -2633,6 +3075,18 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           settings={settings}
           teacherName={currentTeacher?.name || assignedTeacher.name}
           onApplyGrades={handleApplyImportedGrades}
+        />
+      )}
+
+      {/* Modal Isian Cepat Nilai 1 Santri (Iqro' & Tahfiz) */}
+      {quickGradeStudent && (
+        <StudentQuickGradeModal
+          isOpen={!!quickGradeStudent}
+          onClose={() => setQuickGradeStudent(null)}
+          student={quickGradeStudent}
+          mode={activeSheet === 'tahfiz' ? 'tahfiz' : 'iqra'}
+          onApplyStudentIqra={handleApplyStudentIqra}
+          onApplyStudentTahfiz={handleApplyStudentTahfiz}
         />
       )}
     </div>
