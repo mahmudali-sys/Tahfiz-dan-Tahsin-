@@ -10,7 +10,7 @@ import {
   INITIAL_SCHOOL_SETTINGS 
 } from "./src/data/mockData";
 
-const PORT = 3000;
+const PORT = process.env.NODE_ENV === "production" ? Number(process.env.PORT) || 3000 : 3000;
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "school_database.json");
 const SERVER_INSTANCE_ID = crypto.randomUUID ? crypto.randomUUID() : `srv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -19,6 +19,7 @@ interface SchoolDatabase {
   version: number;
   lastUpdated: string;
   updatedByDevice?: string;
+  updatedByClientId?: string;
   instanceId?: string;
   students: any[];
   teachers: any[];
@@ -86,6 +87,7 @@ function broadcastSyncUpdate(db: SchoolDatabase) {
     version: db.version,
     lastUpdated: db.lastUpdated,
     updatedByDevice: db.updatedByDevice || "unknown",
+    updatedByClientId: db.updatedByClientId || "",
     instanceId: db.instanceId || SERVER_INSTANCE_ID,
     studentsCount: db.students?.length || 0,
     reportsCount: Object.keys(db.reports || {}).length,
@@ -223,6 +225,7 @@ async function startServer() {
         version: db.version,
         lastUpdated: db.lastUpdated,
         updatedByDevice: db.updatedByDevice || "unknown",
+        updatedByClientId: db.updatedByClientId || "",
         instanceId: db.instanceId || SERVER_INSTANCE_ID,
         studentsCount: db.students?.length || 0,
         reportsCount: Object.keys(db.reports || {}).length,
@@ -268,6 +271,7 @@ async function startServer() {
         version: db.version,
         lastUpdated: db.lastUpdated,
         updatedByDevice: db.updatedByDevice || "unknown",
+        updatedByClientId: db.updatedByClientId || "",
         instanceId: db.instanceId || SERVER_INSTANCE_ID,
         studentsCount: db.students?.length || 0,
         reportsCount: Object.keys(db.reports || {}).length,
@@ -289,6 +293,7 @@ async function startServer() {
         version: db.version,
         lastUpdated: db.lastUpdated,
         updatedByDevice: db.updatedByDevice || "unknown",
+        updatedByClientId: db.updatedByClientId || "",
         instanceId: db.instanceId || SERVER_INSTANCE_ID,
         isInitialSeed: db.version === 1 && db.updatedByDevice === "Server Initializer",
         connectedDevices: deviceRegistry,
@@ -308,7 +313,7 @@ async function startServer() {
   app.post("/api/sync", (req, res) => {
     try {
       const db = getDatabase();
-      const { students, teachers, reports, settings, attendance, attendanceNotes, deviceName, deviceType } = req.body;
+      const { students, teachers, reports, settings, attendance, attendanceNotes, deviceName, deviceType, clientId } = req.body;
       recordDeviceActivity(deviceType, deviceName, 0);
 
       if (students) db.students = students;
@@ -322,6 +327,7 @@ async function startServer() {
       db.lastUpdated = new Date().toISOString();
       db.instanceId = db.instanceId || SERVER_INSTANCE_ID;
       if (deviceName) db.updatedByDevice = deviceName;
+      db.updatedByClientId = typeof clientId === "string" ? clientId : "";
 
       saveDatabaseToFile(db);
       broadcastSyncUpdate(db);
@@ -340,7 +346,7 @@ async function startServer() {
   // Single student report update (modal grade input, etc.)
   app.post("/api/sync/report", (req, res) => {
     try {
-      const { studentId, report, deviceName, deviceType } = req.body;
+      const { studentId, report, deviceName, deviceType, clientId } = req.body;
       if (!studentId || !report) {
         return res.status(400).json({ error: "Missing studentId or report" });
       }
@@ -354,6 +360,7 @@ async function startServer() {
       db.lastUpdated = new Date().toISOString();
       db.instanceId = db.instanceId || SERVER_INSTANCE_ID;
       if (deviceName) db.updatedByDevice = deviceName;
+      db.updatedByClientId = typeof clientId === "string" ? clientId : "";
 
       saveDatabaseToFile(db);
       broadcastSyncUpdate(db);
@@ -372,7 +379,7 @@ async function startServer() {
   // Batch reports update (Pengolahan Nilai Excel matrix save)
   app.post("/api/sync/reports-batch", (req, res) => {
     try {
-      const { reports, deviceName, deviceType } = req.body;
+      const { reports, deviceName, deviceType, clientId } = req.body;
       if (!reports || typeof reports !== "object") {
         return res.status(400).json({ error: "Missing or invalid reports object" });
       }
@@ -387,6 +394,7 @@ async function startServer() {
       db.lastUpdated = new Date().toISOString();
       db.instanceId = db.instanceId || SERVER_INSTANCE_ID;
       if (deviceName) db.updatedByDevice = deviceName;
+      db.updatedByClientId = typeof clientId === "string" ? clientId : "";
 
       saveDatabaseToFile(db);
       broadcastSyncUpdate(db);
@@ -406,7 +414,7 @@ async function startServer() {
   // Attendance & daily notes sync (Absen Harian & Catatan Guru)
   app.post("/api/sync/attendance", (req, res) => {
     try {
-      const { dateKey, attendanceMap, notesMap, deviceName, deviceType } = req.body;
+      const { dateKey, attendanceMap, notesMap, deviceName, deviceType, clientId } = req.body;
       recordDeviceActivity(deviceType, deviceName, 0);
       const db = getDatabase();
       if (!db.attendance) db.attendance = {};
@@ -429,6 +437,7 @@ async function startServer() {
       db.lastUpdated = new Date().toISOString();
       db.instanceId = db.instanceId || SERVER_INSTANCE_ID;
       if (deviceName) db.updatedByDevice = deviceName;
+      db.updatedByClientId = typeof clientId === "string" ? clientId : "";
 
       saveDatabaseToFile(db);
       broadcastSyncUpdate(db);
@@ -478,7 +487,34 @@ async function startServer() {
   // Vite development middleware or static production handler
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
+      plugins: [
+        {
+          name: "disable-hmr-client-ws",
+          enforce: "post",
+          transform(code, id) {
+            if (id.replace(/\\/g, "/").endsWith("vite/dist/client/client.mjs")) {
+              return code
+                .replace(
+                  /const transport = normalizeModuleRunnerTransport\([\s\S]*?\n\);\n/,
+                  `const transport = normalizeModuleRunnerTransport({
+  async connect() {},
+  async disconnect() {},
+  async send() {}
+});\n`
+                )
+                .replace(
+                  "transport.connect(createHMRHandler(handleMessage));",
+                  "/* HMR WebSocket disabled in middlewareMode */"
+                );
+            }
+          },
+        },
+      ],
       appType: "spa",
     });
     app.use(vite.middlewares);

@@ -62,16 +62,20 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const currentOriginUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const isDevPreviewHost = typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-');
+  const sharedAppUrl = isDevPreviewHost
+    ? currentOriginUrl.replace('://ais-dev-', '://ais-pre-')
+    : currentOriginUrl;
 
   if (!isOpen) return null;
 
-  const handleCopyUrl = async () => {
+  const handleCopyUrl = async (targetUrl = sharedAppUrl) => {
     try {
-      await navigator.clipboard.writeText(currentOriginUrl);
+      await navigator.clipboard.writeText(targetUrl);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2500);
     } catch {
-      setImportStatus('Salin link dari address bar browser Anda untuk dibuka di Laptop, Komputer, iPad & HP.');
+      setImportStatus('Salin link di atas untuk dibuka di Laptop, Komputer, iPad & HP.');
       setTimeout(() => setImportStatus(null), 3500);
     }
   };
@@ -207,7 +211,9 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
                 const isThisDevice = currentDeviceCategory === card.key;
                 const presence = connectedDevices?.[card.key];
                 const hasEverSynced = Boolean(presence?.lastSeen);
-                const isLiveOnline = Boolean(presence && presence.activeStreams > 0);
+                const lastSeenMs = presence?.lastSeen ? new Date(presence.lastSeen).getTime() : 0;
+                const isRecentlyActive = Boolean(lastSeenMs && Date.now() - lastSeenMs < 15000);
+                const isLiveOnline = Boolean(presence && (presence.activeStreams > 0 || isRecentlyActive));
 
                 return (
                   <button
@@ -262,18 +268,22 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
           <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950 space-y-2">
             <div className="flex items-center gap-1.5 font-bold text-blue-900">
               <LinkIcon className="w-3.5 h-3.5" />
-              <span>Link Aplikasi Cloud Aktif (Buka Link yang Sama di Laptop, Komputer, iPad & HP):</span>
+              <span>
+                {isDevPreviewHost
+                  ? 'Link Bersama untuk iPad, HP, Laptop & Komputer:'
+                  : 'Link Aplikasi Cloud Aktif (Buka Link yang Sama di Laptop, Komputer, iPad & HP):'}
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 readOnly
-                value={currentOriginUrl}
+                value={sharedAppUrl}
                 className="flex-1 bg-white border border-blue-200 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-700 select-all"
               />
               <button
                 type="button"
-                onClick={handleCopyUrl}
+                onClick={() => handleCopyUrl(sharedAppUrl)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -281,7 +291,15 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-blue-800 leading-relaxed">
-              Pastikan <strong>Laptop, Komputer, iPad, dan HP</strong> membuka alamat link yang <strong>sama persis</strong> di atas agar perubahan nilai, absensi, dan rapot langsung tersinkron otomatis secara real-time.
+              {isDevPreviewHost ? (
+                <>
+                  Saat ini Anda membuka mode pratinjau editor. Untuk sinkronisasi penuh ke <strong>iPad, HP, Laptop, dan Komputer</strong>, buka link bersama di atas di keempat perangkat Anda agar terhubung ke server cloud yang sama.
+                </>
+              ) : (
+                <>
+                  Pastikan <strong>Laptop, Komputer, iPad, dan HP</strong> membuka alamat link yang <strong>sama persis</strong> di atas agar perubahan nilai, absensi, dan rapot langsung tersinkron otomatis secara real-time.
+                </>
+              )}
             </p>
           </div>
 

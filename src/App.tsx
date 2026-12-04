@@ -23,6 +23,7 @@ import {
   pushResetDatabase,
   subscribeToSyncStream,
   detectDeviceName,
+  getClientId,
   getDeviceCategory,
   setDeviceCategory,
   DeviceCategory,
@@ -109,9 +110,9 @@ export default function App() {
         if (!parsed.foundationLogo && legacy.foundationLogo) parsed.foundationLogo = legacy.foundationLogo;
       }
     } catch {}
-    if (!parsed.principalName || parsed.principalName !== 'Andi Krisdianto, S.Pd.I') {
-      parsed.principalName = 'Andi Krisdianto, S.Pd.I';
-      parsed.principalNip = '19760812 200212 1 003';
+    if (!parsed.principalName) {
+      parsed.principalName = INITIAL_SCHOOL_SETTINGS.principalName;
+      parsed.principalNip = parsed.principalNip || INITIAL_SCHOOL_SETTINGS.principalNip;
       try {
         localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(parsed));
       } catch {}
@@ -177,6 +178,7 @@ export default function App() {
   const serverInstanceIdRef = useRef(serverInstanceId);
   const pendingSyncRef = useRef(pendingLocalChanges);
   const isFetchingRef = useRef(false);
+  const mutationEpochRef = useRef(0);
 
   useEffect(() => {
     serverVersionRef.current = serverVersion;
@@ -279,8 +281,8 @@ export default function App() {
     }
     if (serverData.settings) {
       const nextSettings = { ...serverData.settings };
-      if (!nextSettings.principalName || nextSettings.principalName !== 'Andi Krisdianto, S.Pd.I') {
-        nextSettings.principalName = 'Andi Krisdianto, S.Pd.I';
+      if (!nextSettings.principalName) {
+        nextSettings.principalName = INITIAL_SCHOOL_SETTINGS.principalName;
       }
       setSettings(nextSettings);
     }
@@ -309,7 +311,18 @@ export default function App() {
     }
   }, [showToast, updateServerMeta]);
 
+  const notifySameDeviceTabs = useCallback(() => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel('smpia9_sync_channel');
+        bc.postMessage({ type: 'sync_updated', clientId: getClientId(), at: Date.now() });
+        bc.close();
+      }
+    } catch {}
+  }, []);
+
   const syncMutationResult = useCallback((res: SyncMutationResult) => {
+    mutationEpochRef.current += 1;
     if (res.success) {
       setServerReachable(true);
       setPendingLocalChanges(false);
@@ -320,13 +333,15 @@ export default function App() {
         updatedByDevice: detectDeviceName(),
       });
       setLastSyncTime(new Date());
+      notifySameDeviceTabs();
     } else {
       setServerReachable(false);
       setPendingLocalChanges(true);
     }
-  }, [updateServerMeta]);
+  }, [notifySameDeviceTabs, updateServerMeta]);
 
   const flushPendingChangesToServer = useCallback(async () => {
+    mutationEpochRef.current += 1;
     const snap = latestSnapshotRef.current;
     const res = await pushFullSyncData({
       students: snap.students,
@@ -343,6 +358,7 @@ export default function App() {
   const pullLatestFromServer = useCallback(async (notifyIfRemote = false) => {
     if (isFetchingRef.current) return false;
     isFetchingRef.current = true;
+    const epochBeforeFetch = mutationEpochRef.current;
     setIsSyncing(true);
     try {
       const serverData = await fetchServerData();
@@ -352,6 +368,11 @@ export default function App() {
       }
 
       setServerReachable(true);
+
+      // If a local mutation occurred while GET /api/sync was in flight, do NOT overwrite it with stale server data
+      if (epochBeforeFetch !== mutationEpochRef.current) {
+        return true;
+      }
 
       const snap = latestSnapshotRef.current;
       const hasLocalEdits =
@@ -380,14 +401,15 @@ export default function App() {
     }
   }, [applyServerSnapshot, flushPendingChangesToServer]);
 
-  // 1. Initial Load: Fetch master database from server (shared between Laptop, iPad, HP)
+  // 1. Initial Load: Fetch master database from server (shared between Laptop, Komputer, iPad, HP)
   useEffect(() => {
     pullLatestFromServer(false);
   }, [pullLatestFromServer]);
 
-  // 2. Multi-device Real-Time Sync (SSE stream + 4s polling fallback + focus/visibility/online)
+  // 2. Multi-device Real-Time Sync (SSE stream + 2.5s polling fallback + BroadcastChannel + focus/visibility/online)
   useEffect(() => {
     let isChecking = false;
+    const myClientId = getClientId();
 
     const handlePotentialRemoteChange = async (status: SyncStatus) => {
       setServerReachable(true);
@@ -395,7 +417,7 @@ export default function App() {
         setConnectedDevices(status.connectedDevices);
       }
 
-      if (pendingSyncRef.current && status.isInitialSeed) {
+      if (pendingSyncRef.current) {
         await flushPendingChangesToServer();
         return;
       }
@@ -406,10 +428,10 @@ export default function App() {
         (status.instanceId && serverInstanceIdRef.current && status.instanceId !== serverInstanceIdRef.current);
 
       if (hasChanged) {
-        const isOtherDevice = !status.updatedByDevice || status.updatedByDevice !== detectDeviceName();
+        const isOtherDevice = status.updatedByClientId
+          ? status.updatedByClientId !== myClientId
+          : !status.updatedByDevice || status.updatedByDevice !== detectDeviceName();
         await pullLatestFromServer(isOtherDevice);
-      } else if (pendingSyncRef.current) {
-        await flushPendingChangesToServer();
       }
     };
 
@@ -444,7 +466,19 @@ export default function App() {
       }
     );
 
-    const interval = setInterval(pollServer, 4000);
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('smpia9_sync_channel');
+        bc.onmessage = (ev) => {
+          if (ev.data?.type === 'sync_updated') {
+            pullLatestFromServer(false);
+          }
+        };
+      }
+    } catch {}
+
+    const interval = setInterval(pollServer, 2500);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible' || document.hasFocus()) {
@@ -462,6 +496,7 @@ export default function App() {
 
     return () => {
       unsubscribeStream();
+      if (bc) bc.close();
       clearInterval(interval);
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);

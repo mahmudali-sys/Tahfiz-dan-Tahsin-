@@ -1177,38 +1177,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </div>
 
       {/* Student Form Modal */}
-      <StudentFormModal
-        isOpen={isStudentModalOpen}
-        onClose={() => setIsStudentModalOpen(false)}
-        studentToEdit={studentToEdit}
-        teachers={teachers}
-        onSave={onSaveStudent}
-      />
+      {isStudentModalOpen && (
+        <StudentFormModal
+          isOpen={isStudentModalOpen}
+          onClose={() => setIsStudentModalOpen(false)}
+          studentToEdit={studentToEdit}
+          teachers={teachers}
+          onSave={onSaveStudent}
+        />
+      )}
 
       {/* Teacher Form Modal */}
-      <TeacherFormModal
-        isOpen={isTeacherModalOpen}
-        onClose={() => setIsTeacherModalOpen(false)}
-        teacherToEdit={teacherToEdit}
-        onSave={onSaveTeacher}
-      />
+      {isTeacherModalOpen && (
+        <TeacherFormModal
+          isOpen={isTeacherModalOpen}
+          onClose={() => setIsTeacherModalOpen(false)}
+          teacherToEdit={teacherToEdit}
+          onSave={onSaveTeacher}
+        />
+      )}
 
       {/* Bulk Student Import Modal */}
-      <BulkStudentImportModal
-        isOpen={isBulkImportModalOpen}
-        onClose={() => setIsBulkImportModalOpen(false)}
-        teachers={teachers}
-        existingStudents={students}
-        onImportStudents={onImportStudents}
-      />
+      {isBulkImportModalOpen && (
+        <BulkStudentImportModal
+          isOpen={isBulkImportModalOpen}
+          onClose={() => setIsBulkImportModalOpen(false)}
+          teachers={teachers}
+          existingStudents={students}
+          onImportStudents={onImportStudents}
+        />
+      )}
 
       {/* Bulk Teacher Import Modal */}
-      <BulkTeacherImportModal
-        isOpen={isBulkTeacherImportModalOpen}
-        onClose={() => setIsBulkTeacherImportModalOpen(false)}
-        existingTeachers={teachers}
-        onImportTeachers={onImportTeachers}
-      />
+      {isBulkTeacherImportModalOpen && (
+        <BulkTeacherImportModal
+          isOpen={isBulkTeacherImportModalOpen}
+          onClose={() => setIsBulkTeacherImportModalOpen(false)}
+          existingTeachers={teachers}
+          onImportTeachers={onImportTeachers}
+        />
+      )}
 
       {/* Grade Input Modal for Admin */}
       {gradingReport && (

@@ -720,26 +720,30 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       </div>
 
       {/* Rapot Preview Modal */}
-      <RapotPreviewModal
-        isOpen={isPreviewOpen}
-        onClose={() => setIsPreviewOpen(false)}
-        reportData={reportData}
-        settings={settings}
-        teacherName={teacherName}
-        onUpdateSettings={onUpdateSettings}
-        onUpdateReport={onUpdateReport}
-      />
+      {isPreviewOpen && (
+        <RapotPreviewModal
+          isOpen={isPreviewOpen}
+          onClose={() => setIsPreviewOpen(false)}
+          reportData={reportData}
+          settings={settings}
+          teacherName={teacherName}
+          onUpdateSettings={onUpdateSettings}
+          onUpdateReport={onUpdateReport}
+        />
+      )}
 
       {/* Sertifikat Kelulusan Tahfiz Per Juz Modal */}
-      <SertifikatTahfizModal
-        isOpen={isCertModalOpen}
-        onClose={() => setIsCertModalOpen(false)}
-        student={student}
-        report={reportData}
-        settings={settings}
-        teacherName={teacherName}
-        defaultJuz={summaryHafalan.juzCompleted?.[0] || 30}
-      />
+      {isCertModalOpen && (
+        <SertifikatTahfizModal
+          isOpen={isCertModalOpen}
+          onClose={() => setIsCertModalOpen(false)}
+          student={student}
+          report={reportData}
+          settings={settings}
+          teacherName={teacherName}
+          defaultJuz={summaryHafalan.juzCompleted?.[0] || 30}
+        />
+      )}
     </div>
   );
 };

@@ -774,16 +774,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       )}
 
       {/* Modal Format Excel Input Nilai & Impor ke Rapot */}
-      <ImportNilaiExcelModal
-        isOpen={isExcelGradeImportOpen}
-        onClose={() => setIsExcelGradeImportOpen(false)}
-        students={filteredStudents}
-        selectedClass={selectedClass}
-        reports={reports}
-        settings={settings}
-        teacherName={currentTeacher.name}
-        onApplyGrades={handleApplyExcelGrades}
-      />
+      {isExcelGradeImportOpen && (
+        <ImportNilaiExcelModal
+          isOpen={isExcelGradeImportOpen}
+          onClose={() => setIsExcelGradeImportOpen(false)}
+          students={filteredStudents}
+          selectedClass={selectedClass}
+          reports={reports}
+          settings={settings}
+          teacherName={currentTeacher.name}
+          onApplyGrades={handleApplyExcelGrades}
+        />
+      )}
     </div>
   );
 };

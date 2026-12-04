@@ -15,6 +15,7 @@ export interface SyncStatus {
   version: number;
   lastUpdated: string;
   updatedByDevice?: string;
+  updatedByClientId?: string;
   instanceId?: string;
   studentsCount: number;
   reportsCount: number;
@@ -26,6 +27,7 @@ export interface FullSyncData {
   version: number;
   lastUpdated: string;
   updatedByDevice?: string;
+  updatedByClientId?: string;
   instanceId?: string;
   isInitialSeed?: boolean;
   connectedDevices?: ConnectedDevicesMap;
@@ -46,15 +48,29 @@ export interface SyncMutationResult {
 }
 
 const DEVICE_CATEGORY_STORAGE_KEY = 'smpia9_device_category_v1';
+const CLIENT_ID_STORAGE_KEY = 'smpia9_client_id_v1';
+
+export function getClientId(): string {
+  if (typeof window === 'undefined') return 'server';
+  try {
+    const existing = localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (existing) return existing;
+    const created = `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(CLIENT_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return 'cli-fallback';
+  }
+}
 
 export function autoDetectDeviceCategory(): DeviceCategory {
   if (typeof window === 'undefined') return 'komputer';
   const ua = navigator.userAgent;
-  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const hasTouch = navigator.maxTouchPoints > 1 || (typeof document !== 'undefined' && 'ontouchend' in document);
+  const isIPad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && hasTouch);
   if (isIPad || /Tablet|Android(?!.*Mobile)/i.test(ua)) return 'ipad';
   if (/iPhone|Android.*Mobile|Mobile/i.test(ua)) return 'hp';
-  // Large external desktop screen without touch is often Komputer; otherwise Laptop default
-  if (window.screen && window.screen.width >= 1920 && navigator.maxTouchPoints === 0 && !/Macintosh/i.test(ua)) {
+  if (window.screen && window.screen.width >= 1920 && !hasTouch && !/Macintosh/i.test(ua)) {
     return 'komputer';
   }
   return 'laptop';
@@ -96,7 +112,8 @@ export function detectDeviceName(): string {
 function getDeviceQueryParams(): string {
   const deviceType = getDeviceCategory();
   const deviceLabel = encodeURIComponent(detectDeviceName());
-  return `deviceType=${deviceType}&deviceLabel=${deviceLabel}`;
+  const clientId = encodeURIComponent(getClientId());
+  return `deviceType=${deviceType}&deviceLabel=${deviceLabel}&clientId=${clientId}`;
 }
 
 /**
@@ -174,6 +191,7 @@ export async function checkServerStatus(): Promise<SyncStatus | null> {
 
 /**
  * Subscribe to real-time SSE stream for instant updates (< 1 second) across Laptop, Komputer, iPad, and HP
+ * Includes automatic reconnection if iOS/iPadOS Safari or Cloud Run closes the stream.
  */
 export function subscribeToSyncStream(
   onSyncEvent: (status: SyncStatus) => void,
@@ -186,45 +204,77 @@ export function subscribeToSyncStream(
 
   let es: EventSource | null = null;
   let closed = false;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  try {
-    es = new EventSource(`/api/sync/stream?${getDeviceQueryParams()}&_t=${Date.now()}`);
+  const connect = () => {
+    if (closed) return;
+    if (es) {
+      es.close();
+      es = null;
+    }
 
-    es.onopen = () => {
-      if (!closed && onStatusChange) onStatusChange(true);
-    };
+    try {
+      es = new EventSource(`/api/sync/stream?${getDeviceQueryParams()}&_t=${Date.now()}`);
 
-    es.addEventListener('sync', (evt: MessageEvent) => {
-      if (closed) return;
-      try {
-        const parsed = JSON.parse(evt.data) as SyncStatus;
-        onSyncEvent(parsed);
-      } catch {
-        // ignore malformed chunk
-      }
-    });
+      es.onopen = () => {
+        if (!closed && onStatusChange) onStatusChange(true);
+      };
 
-    es.addEventListener('presence', (evt: MessageEvent) => {
-      if (closed || !onPresenceEvent) return;
-      try {
-        const parsed = JSON.parse(evt.data) as { connectedDevices?: ConnectedDevicesMap };
-        if (parsed.connectedDevices) {
-          onPresenceEvent(parsed.connectedDevices);
+      es.addEventListener('sync', (evt: MessageEvent) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse(evt.data) as SyncStatus;
+          onSyncEvent(parsed);
+        } catch {
+          // ignore malformed chunk
         }
-      } catch {
-        // ignore malformed chunk
-      }
-    });
+      });
 
-    es.onerror = () => {
-      if (!closed && onStatusChange) onStatusChange(false);
-    };
-  } catch {
-    if (onStatusChange) onStatusChange(false);
-  }
+      es.addEventListener('presence', (evt: MessageEvent) => {
+        if (closed || !onPresenceEvent) return;
+        try {
+          const parsed = JSON.parse(evt.data) as { connectedDevices?: ConnectedDevicesMap };
+          if (parsed.connectedDevices) {
+            onPresenceEvent(parsed.connectedDevices);
+          }
+        } catch {
+          // ignore malformed chunk
+        }
+      });
+
+      es.onerror = () => {
+        if (closed) return;
+        if (onStatusChange) onStatusChange(false);
+        if (es && es.readyState === EventSource.CLOSED) {
+          es.close();
+          es = null;
+          if (!reconnectTimer) {
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              connect();
+            }, 3000);
+          }
+        }
+      };
+    } catch {
+      if (onStatusChange) onStatusChange(false);
+      if (!reconnectTimer) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, 4000);
+      }
+    }
+  };
+
+  connect();
 
   return () => {
     closed = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     if (es) {
       es.close();
       es = null;
@@ -252,6 +302,7 @@ export async function pushFullSyncData(payload: {
         ...payload,
         deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
+        clientId: getClientId(),
       }),
     });
 
@@ -280,6 +331,7 @@ export async function pushSingleReport(
         report,
         deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
+        clientId: getClientId(),
       }),
     });
 
@@ -306,6 +358,7 @@ export async function pushBatchReports(
         reports,
         deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
+        clientId: getClientId(),
       }),
     });
 
@@ -334,6 +387,7 @@ export async function pushAttendanceSync(params: {
         ...params,
         deviceType: getDeviceCategory(),
         deviceName: detectDeviceName(),
+        clientId: getClientId(),
       }),
     });
 

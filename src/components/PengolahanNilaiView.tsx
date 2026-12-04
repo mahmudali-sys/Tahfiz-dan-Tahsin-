@@ -197,17 +197,15 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
 
   // Save attendance state to localStorage + server whenever changed
   const handleAttendanceChange = (studentId: string, status: 'H' | 'S' | 'I' | 'A') => {
-    setAttendanceData((prev) => {
-      const updated = { ...prev, [studentId]: status };
-      localStorage.setItem(`SMPIA9_ATTENDANCE_${selectedClass}`, JSON.stringify(updated));
-      if (onUpdateAttendance) {
-        onUpdateAttendance({
-          dateKey: currentAttendanceKey,
-          attendanceMap: updated,
-        });
-      }
-      return updated;
-    });
+    const updated = { ...attendanceData, [studentId]: status };
+    setAttendanceData(updated);
+    localStorage.setItem(`SMPIA9_ATTENDANCE_${selectedClass}`, JSON.stringify(updated));
+    if (onUpdateAttendance) {
+      onUpdateAttendance({
+        dateKey: currentAttendanceKey,
+        attendanceMap: updated,
+      });
+    }
   };
 
   const handleMarkAllPresent = () => {
@@ -228,20 +226,17 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   };
 
   const handleAttendanceNoteChange = (studentId: string, note: string) => {
-    setAttendanceNotes((prev) => {
-      const updated = {
-        ...prev,
-        [studentId]: note,
-      };
-      if (onUpdateAttendance) {
-        onUpdateAttendance({
-          dateKey: currentAttendanceKey,
-          attendanceMap: attendanceData,
-          notesMap: { [studentId]: note },
-        });
-      }
-      return updated;
-    });
+    setAttendanceNotes((prev) => ({
+      ...prev,
+      [studentId]: note,
+    }));
+    if (onUpdateAttendance) {
+      onUpdateAttendance({
+        dateKey: currentAttendanceKey,
+        attendanceMap: attendanceData,
+        notesMap: { [studentId]: note },
+      });
+    }
   };
 
   const handleSaveAttendanceAndSetoran = (params: {
@@ -2484,16 +2479,18 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       )}
 
       {/* Modal Impor Nilai & Format Excel Terintegrasi Rapot */}
-      <ImportNilaiExcelModal
-        isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        students={filteredStudents}
-        selectedClass={selectedClass}
-        reports={reports}
-        settings={settings}
-        teacherName={currentTeacher?.name || assignedTeacher.name}
-        onApplyGrades={handleApplyImportedGrades}
-      />
+      {isImportModalOpen && (
+        <ImportNilaiExcelModal
+          isOpen={isImportModalOpen}
+          onClose={() => setIsImportModalOpen(false)}
+          students={filteredStudents}
+          selectedClass={selectedClass}
+          reports={reports}
+          settings={settings}
+          teacherName={currentTeacher?.name || assignedTeacher.name}
+          onApplyGrades={handleApplyImportedGrades}
+        />
+      )}
     </div>
   );
 };

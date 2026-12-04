@@ -1593,14 +1593,16 @@ export const RapotPreviewModal: React.FC<RapotPreviewModalProps> = ({
       )}
 
       {/* MODAL SERTIFIKAT KELULUSAN TAHFIZ PER JUZ */}
-      <SertifikatTahfizModal
-        isOpen={isCertModalOpen}
-        onClose={() => setIsCertModalOpen(false)}
-        student={student}
-        report={reportData}
-        settings={settings}
-        teacherName={teacherName}
-      />
+      {isCertModalOpen && (
+        <SertifikatTahfizModal
+          isOpen={isCertModalOpen}
+          onClose={() => setIsCertModalOpen(false)}
+          student={student}
+          report={reportData}
+          settings={settings}
+          teacherName={teacherName}
+        />
+      )}
     </div>
   );
 };
