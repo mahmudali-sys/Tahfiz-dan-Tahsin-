@@ -48,7 +48,15 @@ export interface SyncMutationResult {
 }
 
 const DEVICE_CATEGORY_STORAGE_KEY = 'smpia9_device_category_v1';
+const DEVICE_MANUAL_STORAGE_KEY = 'smpia9_device_manual_v1';
 const CLIENT_ID_STORAGE_KEY = 'smpia9_client_id_v1';
+
+export type SyncFailureReason = 'none' | 'static_hosting' | 'network';
+let lastSyncFailureReason: SyncFailureReason = 'none';
+
+export function getSyncFailureReason(): SyncFailureReason {
+  return lastSyncFailureReason;
+}
 
 export function getClientId(): string {
   if (typeof window === 'undefined') return 'server';
@@ -66,10 +74,15 @@ export function getClientId(): string {
 export function autoDetectDeviceCategory(): DeviceCategory {
   if (typeof window === 'undefined') return 'komputer';
   const ua = navigator.userAgent;
-  const hasTouch = navigator.maxTouchPoints > 1 || (typeof document !== 'undefined' && 'ontouchend' in document);
-  const isIPad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && hasTouch);
+  const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const hasTouch = navigator.maxTouchPoints > 1 || (typeof document !== 'undefined' && 'ontouchend' in document) || isCoarsePointer;
+  const minScreen = window.screen ? Math.min(window.screen.width, window.screen.height) : 0;
+  const isIPad =
+    /iPad/i.test(ua) ||
+    (/Macintosh/i.test(ua) && hasTouch) ||
+    (isCoarsePointer && minScreen >= 600);
   if (isIPad || /Tablet|Android(?!.*Mobile)/i.test(ua)) return 'ipad';
-  if (/iPhone|Android.*Mobile|Mobile/i.test(ua)) return 'hp';
+  if (/iPhone|Android.*Mobile|Mobile/i.test(ua) || (isCoarsePointer && minScreen > 0 && minScreen < 600)) return 'hp';
   if (window.screen && window.screen.width >= 1920 && !hasTouch && !/Macintosh/i.test(ua)) {
     return 'komputer';
   }
@@ -79,18 +92,24 @@ export function autoDetectDeviceCategory(): DeviceCategory {
 export function getDeviceCategory(): DeviceCategory {
   if (typeof window === 'undefined') return 'komputer';
   try {
+    const isManual = localStorage.getItem(DEVICE_MANUAL_STORAGE_KEY) === 'true';
     const saved = localStorage.getItem(DEVICE_CATEGORY_STORAGE_KEY) as DeviceCategory | null;
-    if (saved && ['laptop', 'komputer', 'ipad', 'hp'].includes(saved)) {
+    if (isManual && saved && ['laptop', 'komputer', 'ipad', 'hp'].includes(saved)) {
       return saved;
     }
   } catch {}
-  return autoDetectDeviceCategory();
+  const detected = autoDetectDeviceCategory();
+  try {
+    localStorage.setItem(DEVICE_CATEGORY_STORAGE_KEY, detected);
+  } catch {}
+  return detected;
 }
 
 export function setDeviceCategory(category: DeviceCategory): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(DEVICE_CATEGORY_STORAGE_KEY, category);
+    localStorage.setItem(DEVICE_MANUAL_STORAGE_KEY, 'true');
   } catch {}
 }
 
@@ -144,15 +163,21 @@ export async function fetchServerData(): Promise<FullSyncData | null> {
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
+      lastSyncFailureReason = 'static_hosting';
       throw new Error('Server did not return JSON');
     }
 
     const data = await res.json();
     if (data && Array.isArray(data.students) && data.reports) {
+      lastSyncFailureReason = 'none';
       return data as FullSyncData;
     }
+    lastSyncFailureReason = 'network';
     return null;
   } catch (err) {
+    if (lastSyncFailureReason !== 'static_hosting') {
+      lastSyncFailureReason = 'network';
+    }
     console.warn('[Sync] Could not fetch server database:', err);
     return null;
   }
@@ -179,12 +204,22 @@ export async function checkServerStatus(): Promise<SyncStatus | null> {
 
     clearTimeout(timeoutId);
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      lastSyncFailureReason = 'network';
+      return null;
+    }
     const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) return null;
+    if (!contentType.includes('application/json')) {
+      lastSyncFailureReason = 'static_hosting';
+      return null;
+    }
 
+    lastSyncFailureReason = 'none';
     return (await res.json()) as SyncStatus;
   } catch {
+    if (lastSyncFailureReason !== 'static_hosting') {
+      lastSyncFailureReason = 'network';
+    }
     return null;
   }
 }

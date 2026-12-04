@@ -18,7 +18,7 @@ import {
   Link as LinkIcon,
   ArrowUpCircle
 } from 'lucide-react';
-import { ConnectedDevicesMap, DeviceCategory } from '../services/syncService';
+import { ConnectedDevicesMap, DeviceCategory, getSyncFailureReason } from '../services/syncService';
 
 interface SyncStatusModalProps {
   isOpen: boolean;
@@ -171,10 +171,21 @@ export const SyncStatusModal: React.FC<SyncStatusModalProps> = ({
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
-                <strong>Server sinkronisasi belum terjangkau dari perangkat ini.</strong>
-                <p className="mt-1">
-                  Perubahan sementara disimpan di perangkat ini. Pastikan koneksi internet aktif atau gunakan tombol <strong>Cadangkan / Pulihkan Data</strong> untuk memindahkan data antar perangkat.
-                </p>
+                {getSyncFailureReason() === 'static_hosting' ? (
+                  <>
+                    <strong>Hosting statis ini belum terhubung ke database cloud.</strong>
+                    <p className="mt-1">
+                      Domain ini hanya menyajikan aplikasi frontend statis tanpa server/database bersama, sehingga perubahan tersimpan lokal per perangkat. Gunakan tombol <strong>Cadangkan / Pulihkan Data (.json)</strong> di bawah untuk memindahkan data antar perangkat, atau aktifkan database cloud (Firebase/PostgreSQL) agar Laptop, Komputer, iPad, dan HP sinkron otomatis.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <strong>Server sinkronisasi belum terjangkau dari perangkat ini.</strong>
+                    <p className="mt-1">
+                      Perubahan sementara disimpan di perangkat ini. Pastikan koneksi internet aktif atau gunakan tombol <strong>Cadangkan / Pulihkan Data</strong> untuk memindahkan data antar perangkat.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           )}

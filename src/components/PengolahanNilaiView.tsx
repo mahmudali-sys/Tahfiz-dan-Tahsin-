@@ -26,7 +26,18 @@ import {
   Plus,
   Upload
 } from 'lucide-react';
-import { Student, StudentReportData, SchoolSettings, Teacher, TahfizSurahRecord, AlQuranExamRecord } from '../types';
+import {
+  Student,
+  StudentReportData,
+  SchoolSettings,
+  Teacher,
+  TahfizSurahRecord,
+  AlQuranExamRecord,
+  IqroMaterialAspect,
+  IqroJilid,
+  IqroJilidRecord,
+  IqroStatus,
+} from '../types';
 import { 
   IQRA_SECTIONS, 
   TAHFIZ_SPREADSHEET_SURAHS, 
@@ -41,7 +52,58 @@ import { AttendanceAndHafalanModal, formatIndonesianDate } from './AttendanceAnd
 import { ImportNilaiExcelModal } from './ImportNilaiExcelModal';
 import { getTodayIso, getYesterdayIso } from './IndonesianDatePicker';
 import { getPredicate, getPredicateColor, QURAN_SURAHS } from '../data/quranData';
-import { getAlQuranCapaianSuratAyat, generateAlQuranExamAutoEvaluation, getLetterScore } from '../data/alazharReportFormat';
+import {
+  getAlQuranCapaianSuratAyat,
+  generateAlQuranExamAutoEvaluation,
+  getLetterScore,
+  getAutomatedTahsinJilidNote,
+} from '../data/alazharReportFormat';
+
+const CANONICAL_TO_SPREADSHEET_IQRA_KEY: Record<string, string> = {
+  j6_1: 'j5_9',
+  j6_2: 'j6_1',
+  j6_3: 'j6_2',
+  j6_4: 'j6_3',
+  j6_5: 'j6_4',
+  j6_6: 'j6_5',
+  j6_7: 'j6_6',
+};
+
+const SPREADSHEET_TO_CANONICAL_IQRA_KEY: Record<string, string> = {
+  j5_9: 'j6_1',
+  j6_1: 'j6_2',
+  j6_2: 'j6_3',
+  j6_3: 'j6_4',
+  j6_4: 'j6_5',
+  j6_5: 'j6_6',
+  j6_6: 'j6_7',
+};
+
+function hasCanonicalJilid6Keys(aspects?: IqroMaterialAspect[]): boolean {
+  if (!aspects || aspects.length === 0) return false;
+  return aspects.some(
+    (a) => a.key === 'j6_7' || (a.key === 'j6_1' && a.name.toLowerCase().includes('idgham nun'))
+  );
+}
+
+function extractIqraMatrixFromAspects(aspects?: IqroMaterialAspect[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!aspects || aspects.length === 0) return result;
+  const isCanonical = hasCanonicalJilid6Keys(aspects);
+  aspects.forEach((asp) => {
+    const targetKey = isCanonical ? CANONICAL_TO_SPREADSHEET_IQRA_KEY[asp.key] || asp.key : asp.key;
+    result[targetKey] = asp.score ? String(asp.score) : '-';
+  });
+  return result;
+}
+
+function formatIqraStatusForMatrix(jilid: number, rec?: Partial<IqroJilidRecord>): string {
+  if (rec?.keterangan && rec.keterangan.trim().length > 0) return rec.keterangan.trim();
+  if (rec?.status === 'Lulus (Naik Jilid)') {
+    return jilid === 6 ? "NAIK AL QUR'AN/TAHFIZ" : `NAIK JILID ${jilid + 1}`;
+  }
+  return `TETAP DI JILID ${jilid}`;
+}
 import {
   exportPengolahanNilaiToExcel,
   downloadRapotIntegratedExcelTemplate,
@@ -335,13 +397,8 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
   const [iqraMatrixData, setIqraMatrixData] = useState<Record<string, Record<string, string>>>(() => {
     const initial: Record<string, Record<string, string>> = {};
     students.forEach((s) => {
-      initial[s.id] = {};
       const rep = reports[s.id];
-      if (rep && rep.tahsin.aspects) {
-        rep.tahsin.aspects.forEach((asp) => {
-          initial[s.id][asp.key] = asp.score ? String(asp.score) : '-';
-        });
-      }
+      initial[s.id] = extractIqraMatrixFromAspects(rep?.tahsin?.aspects);
     });
     return initial;
   });
@@ -353,7 +410,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       const rep = reports[s.id];
       if (rep && rep.tahsin.jilidHistory) {
         Object.entries(rep.tahsin.jilidHistory).forEach(([j, rec]: [string, any]) => {
-          initial[s.id][Number(j)] = rec?.status === 'Lulus (Naik Jilid)' ? `NAIK JILID ${Number(j) + 1}` : `TETAP DI JILID ${j}`;
+          initial[s.id][Number(j)] = formatIqraStatusForMatrix(Number(j), rec);
         });
       }
     });
@@ -408,11 +465,10 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         if (dirtyIqraStudentsRef.current.has(s.id)) return;
         const rep = reports[s.id];
         if (rep && rep.tahsin.aspects) {
-          const updatedRow: Record<string, string> = { ...(next[s.id] || {}) };
-          rep.tahsin.aspects.forEach((asp) => {
-            updatedRow[asp.key] = asp.score ? String(asp.score) : '-';
-          });
-          next[s.id] = updatedRow;
+          next[s.id] = {
+            ...(next[s.id] || {}),
+            ...extractIqraMatrixFromAspects(rep.tahsin.aspects),
+          };
         }
       });
       return next;
@@ -426,7 +482,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
         if (rep && rep.tahsin.jilidHistory) {
           const updatedStatus: Record<number, string> = { ...(next[s.id] || {}) };
           Object.entries(rep.tahsin.jilidHistory).forEach(([j, rec]: [string, any]) => {
-            updatedStatus[Number(j)] = rec?.status === 'Lulus (Naik Jilid)' ? `NAIK JILID ${Number(j) + 1}` : `TETAP DI JILID ${j}`;
+            updatedStatus[Number(j)] = formatIqraStatusForMatrix(Number(j), rec);
           });
           next[s.id] = updatedStatus;
         }
@@ -623,19 +679,106 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
       const currentReport = reports[student.id];
       if (!currentReport) return;
 
-      // 1. Sync Tahsin aspects
+      // 1. Sync & Upsert Tahsin aspects (Iqro 1-6)
       const sIqraData = iqraMatrixData[student.id] || {};
-      const updatedAspects = (currentReport.tahsin.aspects || []).map((asp) => {
-        const editedVal = sIqraData[asp.key];
+      const existingAspects = currentReport.tahsin.aspects || [];
+      const isCanonical = hasCanonicalJilid6Keys(existingAspects);
+      const updatedAspects: IqroMaterialAspect[] = existingAspects.map((asp) => {
+        const lookupKey = isCanonical ? CANONICAL_TO_SPREADSHEET_IQRA_KEY[asp.key] || asp.key : asp.key;
+        const editedVal = sIqraData[lookupKey];
         if (editedVal !== undefined && editedVal !== '' && editedVal !== '-') {
-          const num = Math.min(100, Math.max(0, parseInt(editedVal, 10) || 80));
-          return {
-            ...asp,
-            score: num,
-            predicate: getPredicate(num),
-          };
+          const parsedNum = parseInt(editedVal, 10);
+          if (!isNaN(parsedNum)) {
+            const num = Math.min(100, Math.max(0, parsedNum));
+            return {
+              ...asp,
+              score: num,
+              predicate: getPredicate(num),
+              criteria: num >= 91 ? 'Sangat Baik' : num >= 81 ? 'Baik' : 'Cukup',
+            };
+          }
         }
         return asp;
+      });
+
+      // Upsert any newly filled Iqro 1-6 aspect cells not yet present in report.tahsin.aspects
+      IQRA_SECTIONS.forEach((sec) => {
+        sec.aspects.forEach((asp) => {
+          const editedVal = sIqraData[asp.id];
+          if (editedVal === undefined || editedVal === '' || editedVal === '-') return;
+          const parsedNum = parseInt(editedVal, 10);
+          if (isNaN(parsedNum)) return;
+          const num = Math.min(100, Math.max(0, parsedNum));
+          const targetKey = isCanonical ? SPREADSHEET_TO_CANONICAL_IQRA_KEY[asp.id] || asp.id : asp.id;
+          const alreadyExists = updatedAspects.some((a) => a.key === targetKey);
+          if (!alreadyExists) {
+            updatedAspects.push({
+              key: targetKey,
+              name: asp.name,
+              score: num,
+              predicate: getPredicate(num),
+              criteria: num >= 91 ? 'Sangat Baik' : num >= 81 ? 'Baik' : 'Cukup',
+            });
+          }
+        });
+      });
+
+      // Sync jilidHistory for Iqro 1-6 from edited cells & NAIK/TETAP JILID statuses
+      const sStatusData = iqraStatusData[student.id] || {};
+      const todayIso = new Date().toISOString().split('T')[0];
+      const updatedJilidHistory: Record<IqroJilid, IqroJilidRecord> = {
+        ...((currentReport.tahsin.jilidHistory || {}) as Record<IqroJilid, IqroJilidRecord>),
+      };
+
+      IQRA_SECTIONS.forEach((sec) => {
+        const j = sec.jilid as IqroJilid;
+        const prevHist = updatedJilidHistory[j];
+        const secScores: number[] = [];
+        sec.aspects.forEach((asp) => {
+          const raw = sIqraData[asp.id];
+          if (raw !== undefined && raw !== '' && raw !== '-') {
+            const parsedNum = parseInt(raw, 10);
+            if (!isNaN(parsedNum)) secScores.push(Math.min(100, Math.max(0, parsedNum)));
+          }
+        });
+
+        const rawStatusStr = sStatusData[sec.jilid]?.trim();
+        if (secScores.length === 0 && !rawStatusStr) return;
+
+        const secAvg =
+          secScores.length > 0
+            ? Math.round(secScores.reduce((a, b) => a + b, 0) / secScores.length)
+            : prevHist?.score || 85;
+
+        let resolvedStatus: IqroStatus = prevHist?.status || (secAvg >= 80 ? 'Lulus (Naik Jilid)' : 'Perlu Pengulangan');
+        const statusCheck = (rawStatusStr || '').toLowerCase();
+        if (statusCheck.includes('tetap') || statusCheck.includes('ulang')) {
+          resolvedStatus = 'Perlu Pengulangan';
+        } else if (statusCheck.includes('naik') || statusCheck.includes('lulus')) {
+          resolvedStatus = 'Lulus (Naik Jilid)';
+        } else if (statusCheck.includes('sedang') || statusCheck.includes('tempuh')) {
+          resolvedStatus = 'Sedang Ditempuh';
+        }
+
+        const resolvedKet =
+          rawStatusStr && rawStatusStr !== '-'
+            ? rawStatusStr
+            : prevHist?.keterangan || (resolvedStatus === 'Lulus (Naik Jilid)' ? sec.defaultPassStatus : sec.defaultFailStatus);
+
+        updatedJilidHistory[j] = {
+          ...(prevHist || {}),
+          jilid: j,
+          status: resolvedStatus,
+          score: secAvg,
+          predicate: getPredicate(secAvg),
+          completedHalaman: prevHist?.completedHalaman || (resolvedStatus === 'Lulus (Naik Jilid)' ? 32 : 15),
+          date: todayIso,
+          keterangan: resolvedKet,
+          notes:
+            prevHist?.notes && !prevHist.notes.startsWith('Target kurikulum')
+              ? prevHist.notes
+              : getAutomatedTahsinJilidNote(j, secAvg, student.name),
+        };
       });
 
       // Calculate new average for Tahsin
@@ -733,6 +876,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           averageScore: newTahsinAvg,
           overallPredicate: getPredicate(newTahsinAvg),
           lastUpdated: new Date().toISOString().split('T')[0],
+          jilidHistory: updatedJilidHistory,
           alQuranExam: updatedAlQuranExam,
           makharijulHuruf: mScore,
           ahkamutTajwid: tScore,
@@ -1297,7 +1441,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
             <span>Nilai Iqra' & Al-Qur'an</span>
             <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800">
-              Iqro 3–6 & Al-Qur'an
+              Iqro 1–6 & Al-Qur'an
             </span>
           </button>
 

@@ -2,11 +2,11 @@ export interface IqraAspectCol {
   id: string;
   name: string;
   shortName: string;
-  jilid: 3 | 4 | 5 | 6;
+  jilid: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export interface IqraJilidSection {
-  jilid: 3 | 4 | 5 | 6;
+  jilid: 1 | 2 | 3 | 4 | 5 | 6;
   label: string;
   aspects: IqraAspectCol[];
   defaultPassStatus: string;
@@ -14,6 +14,28 @@ export interface IqraJilidSection {
 }
 
 export const IQRA_SECTIONS: IqraJilidSection[] = [
+  {
+    jilid: 1,
+    label: 'Iqro 1',
+    defaultPassStatus: 'NAIK JILID 2',
+    defaultFailStatus: 'TETAP DI JILID 1',
+    aspects: [
+      { id: 'j1_1', name: 'Huruf Hijaiyyah Tunggal Berharakat Fathah', shortName: 'Huruf Fathah', jilid: 1 },
+      { id: 'j1_2', name: 'Disiplin Suara Pendek (1 Ketukan)', shortName: 'Suara Pendek', jilid: 1 },
+      { id: 'j1_3', name: 'Makharijul Huruf Serupa / Berdekatan', shortName: 'Makhraj Serupa', jilid: 1 },
+    ],
+  },
+  {
+    jilid: 2,
+    label: 'Iqro 2',
+    defaultPassStatus: 'NAIK JILID 3',
+    defaultFailStatus: 'TETAP DI JILID 2',
+    aspects: [
+      { id: 'j2_1', name: 'Rangkaian Huruf Bersambung', shortName: 'Huruf Sambung', jilid: 2 },
+      { id: 'j2_2', name: 'Mad Asli Fathah (Panjang 2 Harakat)', shortName: 'Mad Fathah', jilid: 2 },
+      { id: 'j2_3', name: 'Disiplin Membedakan Panjang & Pendek', shortName: 'Panjang/Pendek', jilid: 2 },
+    ],
+  },
   {
     jilid: 3,
     label: 'Iqro 3',

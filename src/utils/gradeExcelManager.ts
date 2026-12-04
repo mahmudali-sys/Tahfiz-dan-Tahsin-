@@ -775,6 +775,7 @@ export function exportPengolahanNilaiToExcel(params: {
   });
 
   const ws1 = XLSX.utils.json_to_sheet(sheet1Rows);
+  const dynamicColCount = Math.max(40, Object.keys(sheet1Rows[0] || {}).length - 9);
   ws1['!cols'] = [
     { wch: 6 },
     { wch: 14 },
@@ -783,7 +784,7 @@ export function exportPengolahanNilaiToExcel(params: {
     { wch: 6 },
     { wch: 8 },
     { wch: 10 },
-    ...Array(35).fill({ wch: 16 }),
+    ...Array(dynamicColCount).fill({ wch: 16 }),
     { wch: 28 },
     { wch: 14 },
   ];
@@ -980,6 +981,12 @@ const ALL_CANONICAL_IQRO_ASPECTS = ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jil
 
 // Mapping legacy spreadsheet aspect IDs ke canonical Rapot aspect IDs
 const LEGACY_TO_CANONICAL_ASPECT_MAP: Record<string, string> = {
+  j1_1: 'j1_1',
+  j1_2: 'j1_2',
+  j1_3: 'j1_3',
+  j2_1: 'j2_1',
+  j2_2: 'j2_2',
+  j2_3: 'j2_3',
   j3_1: 'j3_1',
   j3_2: 'j3_2',
   j3_3: 'j3_3',
