@@ -95,10 +95,10 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
-                <span>Format Excel Input Nilai & Impor ke Rapot</span>
+                <span>Program Excel Penilaian Tahsin & Tahfiz (Terintegrasi Rapot)</span>
               </h3>
               <p className="text-xs text-emerald-200 mt-0.5">
-                Terintegrasi langsung dengan Rapot Resmi A4 (Tahsin Iqro' 1–6, Al-Qur'an, Tahfiz 69 Surat & Ujian Akhir) • Kelas {selectedClass === 'all' ? 'Semua' : selectedClass}
+                5 Sheet berumus otomatis (Rekap Rapot, Iqro' 1–6 & Al-Qur'an, Tahfiz 69 Surat, Ujian Akhir & Adab) • Kelas {selectedClass === 'all' ? 'Semua' : selectedClass}
               </p>
             </div>
           </div>
@@ -118,10 +118,10 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
               <div>
                 <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-emerald-600" />
-                  <span>Langkah 1: Unduh Format Excel Pengisian Nilai Terintegrasi Rapot (.xlsx)</span>
+                  <span>Langkah 1: Unduh Program Excel Penilaian Tahsin & Tahfiz (.xlsx)</span>
                 </div>
                 <p className="text-xs text-emerald-800 mt-1 leading-relaxed">
-                  File Excel sudah dilengkapi rumus otomatis (Rata-rata, Huruf A–E, & Predikat Mumtaz–Rasib), identitas {students.length} santri kelas {selectedClass === 'all' ? 'terpilih' : selectedClass}, serta daftar referensi 114 Surat Al-Qur'an.
+                  Sudah dilengkapi rumus otomatis Excel (Jumlah & Rerata per Jilid Iqro' 1–6, Status Kenaikan Jilid, Surat Mutqin &ge;75, % Target Tahfiz, Predikat Mumtaz–Rasib, &amp; Rekap Lintas-Sheet untuk {students.length} santri kelas {selectedClass === 'all' ? 'terpilih' : selectedClass}).
                 </p>
               </div>
 
@@ -138,11 +138,11 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
                       mode: 'blank',
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer"
-                  title="Unduh template kosong (berisi daftar nama & NIS santri + rumus Excel siap isi baru)"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                  title="Unduh program Excel kosong berisi nama & NIS santri + seluruh rumus otomatis siap isi dari awal"
                 >
                   <FilePlus2 className="w-4 h-4 text-emerald-700" />
-                  <span>Format Kosong (.xlsx)</span>
+                  <span>Program Kosong (.xlsx)</span>
                 </button>
 
                 <button
@@ -157,32 +157,36 @@ export const ImportNilaiExcelModal: React.FC<ImportNilaiExcelModalProps> = ({
                       mode: 'prefilled',
                     })
                   }
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
-                  title="Unduh format Excel terisi nilai & data rapot saat ini untuk diedit di Excel"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                  title="Unduh program Excel terisi data & nilai saat ini beserta seluruh rumus otomatis"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Unduh Format Excel Rapot (.xlsx)</span>
+                  <span>Program Terisi Data (.xlsx)</span>
                 </button>
               </div>
             </div>
 
-            {/* 4 Integrated Sheets Breakdown */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-emerald-200/80 text-[11px]">
-              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
-                <div className="font-bold text-emerald-900">Sheet 1: Tahsin Iqro' & Al-Qur'an</div>
-                <div className="text-slate-600 mt-0.5">Aspek Iqro' Jilid 1–6, Keterangan Jilid, Nilai Tajwid/Makhraj/Kelancaran & Capaian Surat.</div>
+            {/* 5 Integrated Sheets Breakdown */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2 border-t border-emerald-200/80 text-[11px]">
+              <div className="bg-white/90 rounded-lg p-2 border border-teal-200">
+                <div className="font-bold text-teal-900">0. Rekap Rapot Otomatis</div>
+                <div className="text-slate-600 mt-0.5">Dashboard kelas & rekap seluruh nilai santri lewat rumus lintas-sheet.</div>
               </div>
               <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
-                <div className="font-bold text-blue-900">Sheet 2: Tahfiz Hafalan Surat</div>
-                <div className="text-slate-600 mt-0.5">Kolom nilai per surat Juz 30, 29, 28, 27 & 26 (69 Surat) + Rata-rata & Predikat otomatis.</div>
+                <div className="font-bold text-emerald-900">1. Tahsin Iqro' 1–6</div>
+                <div className="text-slate-600 mt-0.5">Nilai aspek Iqro' 1–6 + Jumlah, Rerata, Naik Jilid & Al-Qur'an otomatis.</div>
               </div>
-              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
-                <div className="font-bold text-amber-900">Sheet 3: Ujian Akhir & Adab</div>
-                <div className="text-slate-600 mt-0.5">Nilai & catatan Ujian Akhir Bagian B Rapot, nilai Adab (A/B/C) & Catatan Guru.</div>
+              <div className="bg-white/90 rounded-lg p-2 border border-blue-200/70">
+                <div className="font-bold text-blue-900">2. Tahfiz (69 Surat)</div>
+                <div className="text-slate-600 mt-0.5">Setoran Juz 30–26 + Mutqin &ge;75, % Target & Predikat otomatis.</div>
               </div>
-              <div className="bg-white/90 rounded-lg p-2 border border-emerald-200/70">
-                <div className="font-bold text-purple-900">Sheet 4: Panduan & 114 Surat</div>
-                <div className="text-slate-600 mt-0.5">Petunjuk pengisian, standar rentang nilai Al-Azhar & daftar lengkap 114 surat Al-Qur'an.</div>
+              <div className="bg-white/90 rounded-lg p-2 border border-amber-200/70">
+                <div className="font-bold text-amber-900">3. Ujian Akhir & Adab</div>
+                <div className="text-slate-600 mt-0.5">Ujian Bagian B Rapot, Kehadiran, Adab (A/B/C) & Catatan Guru.</div>
+              </div>
+              <div className="bg-white/90 rounded-lg p-2 border border-purple-200/70">
+                <div className="font-bold text-purple-900">4. Panduan & 114 Surat</div>
+                <div className="text-slate-600 mt-0.5">Petunjuk rumus, rentang nilai Al-Azhar & daftar 114 surat Al-Qur'an.</div>
               </div>
             </div>
           </div>

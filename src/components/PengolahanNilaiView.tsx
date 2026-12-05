@@ -1527,71 +1527,65 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     }
   };
 
-  // Apply grades imported from Excel file (Terintegrasi penuh 4 Sheet ke Rapot Resmi)
+  // Apply grades imported from Excel file (Terintegrasi penuh 5 Sheet ke Rapot Resmi)
   const handleApplyImportedGrades = (parsedRows: ParsedStudentGradeRow[]) => {
     const updatedBatch: Record<string, StudentReportData> = {};
 
-    // 1. Update local matrix state in PengolahanNilaiView
-    setIqraMatrixData((prev) => {
-      const next = { ...prev };
-      parsedRows.forEach((row) => {
-        if (!row.studentId) return;
-        if (!next[row.studentId]) next[row.studentId] = {};
-        Object.entries(row.iqraAspects).forEach(([aspId, score]) => {
-          if (score && score !== '-') {
-            next[row.studentId][aspId] = score;
-          }
-        });
+    // 1. Update both refs & state in PengolahanNilaiView synchronously
+    const nextIqra: Record<string, Record<string, string>> = { ...iqraMatrixRef.current };
+    const nextStatus: Record<string, Record<number, string>> = { ...iqraStatusRef.current };
+    const nextAlQuran: Record<
+      string,
+      { tajwid: string; makhraj: string; kelancaran: string; capaianSuratAyat: string }
+    > = { ...alQuranMatrixRef.current };
+    const nextTahfiz: Record<string, Record<number, string>> = { ...tahfizMatrixRef.current };
+
+    parsedRows.forEach((row) => {
+      if (!row.studentId) return;
+
+      nextIqra[row.studentId] = { ...(nextIqra[row.studentId] || {}) };
+      Object.entries(row.iqraAspects).forEach(([aspId, score]) => {
+        if (score && score !== '-') {
+          nextIqra[row.studentId][aspId] = score;
+        }
       });
-      return next;
+
+      nextStatus[row.studentId] = { ...(nextStatus[row.studentId] || {}) };
+      Object.entries(row.iqraStatus).forEach(([jNum, st]) => {
+        if (st) nextStatus[row.studentId][Number(jNum)] = st;
+      });
+      Object.entries(row.iqraJilidKeterangan).forEach(([jNum, ket]) => {
+        if (ket) nextStatus[row.studentId][Number(jNum)] = ket;
+      });
+
+      const curAlq = nextAlQuran[row.studentId] || {
+        tajwid: '94',
+        makhraj: '93',
+        kelancaran: '95',
+        capaianSuratAyat: "QS. An-Naba': 1 - 40",
+      };
+      nextAlQuran[row.studentId] = {
+        tajwid: row.alQuran.tajwid !== undefined ? String(row.alQuran.tajwid) : curAlq.tajwid,
+        makhraj: row.alQuran.makhraj !== undefined ? String(row.alQuran.makhraj) : curAlq.makhraj,
+        kelancaran: row.alQuran.kelancaran !== undefined ? String(row.alQuran.kelancaran) : curAlq.kelancaran,
+        capaianSuratAyat: row.alQuran.capaianSuratAyat || curAlq.capaianSuratAyat,
+      };
+
+      nextTahfiz[row.studentId] = { ...(nextTahfiz[row.studentId] || {}) };
+      Object.entries(row.tahfizScores).forEach(([sNum, score]) => {
+        if (score) nextTahfiz[row.studentId][Number(sNum)] = String(score);
+      });
     });
 
-    setIqraStatusData((prev) => {
-      const next = { ...prev };
-      parsedRows.forEach((row) => {
-        if (!row.studentId) return;
-        if (!next[row.studentId]) next[row.studentId] = {};
-        Object.entries(row.iqraStatus).forEach(([jNum, st]) => {
-          if (st) next[row.studentId][Number(jNum)] = st;
-        });
-        Object.entries(row.iqraJilidKeterangan).forEach(([jNum, ket]) => {
-          if (ket) next[row.studentId][Number(jNum)] = ket;
-        });
-      });
-      return next;
-    });
+    iqraMatrixRef.current = nextIqra;
+    iqraStatusRef.current = nextStatus;
+    alQuranMatrixRef.current = nextAlQuran;
+    tahfizMatrixRef.current = nextTahfiz;
 
-    setAlQuranMatrixData((prev) => {
-      const next = { ...prev };
-      parsedRows.forEach((row) => {
-        if (!row.studentId) return;
-        const cur = next[row.studentId] || {
-          tajwid: '94',
-          makhraj: '93',
-          kelancaran: '95',
-          capaianSuratAyat: "QS. An-Naba': 1 - 40",
-        };
-        next[row.studentId] = {
-          tajwid: row.alQuran.tajwid !== undefined ? String(row.alQuran.tajwid) : cur.tajwid,
-          makhraj: row.alQuran.makhraj !== undefined ? String(row.alQuran.makhraj) : cur.makhraj,
-          kelancaran: row.alQuran.kelancaran !== undefined ? String(row.alQuran.kelancaran) : cur.kelancaran,
-          capaianSuratAyat: row.alQuran.capaianSuratAyat || cur.capaianSuratAyat,
-        };
-      });
-      return next;
-    });
-
-    setTahfizMatrixData((prev) => {
-      const next = { ...prev };
-      parsedRows.forEach((row) => {
-        if (!row.studentId) return;
-        if (!next[row.studentId]) next[row.studentId] = {};
-        Object.entries(row.tahfizScores).forEach(([sNum, score]) => {
-          if (score) next[row.studentId][Number(sNum)] = String(score);
-        });
-      });
-      return next;
-    });
+    setIqraMatrixData(nextIqra);
+    setIqraStatusData(nextStatus);
+    setAlQuranMatrixData(nextAlQuran);
+    setTahfizMatrixData(nextTahfiz);
 
     setAttendanceNotes((prev) => {
       const next = { ...prev };
@@ -1606,8 +1600,8 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     // 2. Sync ALL parsed Excel sections to Global Rapot Reports immediately
     parsedRows.forEach((row) => {
       if (!row.studentId) return;
-      const curReport = reports[row.studentId];
-      const student = students.find((s) => s.id === row.studentId);
+      const curReport = reportsRef.current[row.studentId] || reports[row.studentId];
+      const student = studentsRef.current.find((s) => s.id === row.studentId);
       if (!curReport || !student) return;
 
       const updatedReport = mergeParsedExcelRowIntoReport({
@@ -1623,6 +1617,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     dirtyIqraStudentsRef.current.clear();
     dirtyTahfizStudentsRef.current.clear();
     dirtyAlQuranStudentsRef.current.clear();
+    pendingAutoSyncIdsRef.current.clear();
 
     if (onBatchUpdateReports && Object.keys(updatedBatch).length > 0) {
       onBatchUpdateReports(updatedBatch);
@@ -1631,7 +1626,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
     }
 
     setSaveSuccessMsg(
-      `Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Excel langsung ke Rapot Resmi & Server!`
+      `Berhasil mengimpor dan mengintegrasikan nilai ${parsedRows.length} santri dari Program Excel langsung ke Rapot Resmi & Server!`
     );
     setTimeout(() => setSaveSuccessMsg(null), 5000);
   };
@@ -1856,7 +1851,7 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
             <span>Isi Cepat</span>
           </button>
 
-          {/* Tombol Unduh Format Input Nilai Excel Terintegrasi Rapot */}
+          {/* Tombol Unduh Program Excel Penilaian Tahsin & Tahfiz Terintegrasi Rapot */}
           <button
             type="button"
             onClick={() => {
@@ -1867,25 +1862,27 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
                 settings,
                 teacherName: currentTeacher?.name || assignedTeacher.name,
                 mode: 'prefilled',
+                attendanceData,
+                attendanceNotes,
               });
               setSaveSuccessMsg(
-                `Format Excel Input Nilai Rapot Kelas ${selectedClass} (.xlsx) berhasil diunduh! Isi nilai lalu unggah via tombol Impor Excel.`
+                `Program Excel Tahsin & Tahfiz Kelas ${selectedClass} (.xlsx) berhasil diunduh! Isi nilai di Excel (rumus otomatis aktif), lalu unggah via Impor Excel.`
               );
-              setTimeout(() => setSaveSuccessMsg(null), 4500);
+              setTimeout(() => setSaveSuccessMsg(null), 5000);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-900 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-teal-300 shadow-2xs"
-            title="Unduh Format Excel (.xlsx) siap isi yang terintegrasi penuh dengan Rapot Resmi"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-900 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-teal-300 shadow-2xs whitespace-nowrap"
+            title="Unduh Program Excel (.xlsx) berumus otomatis untuk Tahsin (Iqro 1-6 & Al-Qur'an) dan Tahfiz (69 Surat)"
           >
             <Download className="w-3.5 h-3.5 text-teal-700" />
-            <span>Format Excel Rapot</span>
+            <span>Program Excel (.xlsx)</span>
           </button>
 
           {/* Tombol Impor Nilai Excel */}
           <button
             type="button"
             onClick={() => setIsImportModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-blue-300 shadow-2xs"
-            title="Impor nilai santri dari file Microsoft Excel (.xlsx, .xls) atau CSV langsung ke Rapot"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-blue-300 shadow-2xs whitespace-nowrap"
+            title="Impor nilai santri dari file Program Microsoft Excel (.xlsx, .xls) atau CSV langsung ke Rapot"
           >
             <Upload className="w-3.5 h-3.5 text-blue-700" />
             <span>Impor Excel</span>
@@ -1895,8 +1892,8 @@ export const PengolahanNilaiView: React.FC<PengolahanNilaiViewProps> = ({
           <button
             type="button"
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
-            title="Ekspor seluruh lembar pengolahan nilai ke file Microsoft Excel (.xlsx) resmi"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs whitespace-nowrap"
+            title="Ekspor seluruh lembar pengolahan nilai beserta rumus otomatis ke file Microsoft Excel (.xlsx)"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-100" />
             <span>Ekspor Excel (.xlsx)</span>

@@ -127,13 +127,36 @@ function setFormulaCell(
   }
 }
 
+function setCellValue(
+  ws: XLSX.WorkSheet,
+  rowIdx: number,
+  colIdx: number,
+  value: string | number
+) {
+  const addr = XLSX.utils.encode_cell({ r: rowIdx, c: colIdx });
+  if (typeof value === 'number') {
+    ws[addr] = { t: 'n', v: value };
+  } else {
+    ws[addr] = { t: 's', v: value };
+  }
+}
+
+function buildPredicateFormula(avgRef: string): string {
+  return `IF(${avgRef}="","",IF(${avgRef}>=91,"Mumtaz",IF(${avgRef}>=81,"Jayyid Jiddan",IF(${avgRef}>=71,"Jayyid",IF(${avgRef}>=61,"Maqbul","Rasib")))))`;
+}
+
+function buildHurufFormula(avgRef: string): string {
+  return `IF(${avgRef}="","",IF(${avgRef}>=91,"A",IF(${avgRef}>=81,"B",IF(${avgRef}>=71,"C",IF(${avgRef}>=61,"D","E")))))`;
+}
+
 /**
- * Unduh Format Excel Resmi Terintegrasi Rapot (.xlsx) untuk Guru Mengisi Nilai
- * Berisi 4 Sheet Terintegrasi:
- * 1. `1_Tahsin_Iqro_AlQuran` (Iqro 1-6 + Al-Qur'an 3 Pilar + Capaian Surat & Ayat)
- * 2. `2_Tahfiz_Hafalan_Surat` (69 Surat Juz 30 s.d. 26 sesuai tabel Rapot)
- * 3. `3_Ujian_Akhir_Adab_Rapot` (Bagian B Ujian Akhir + Penilaian Adab & Catatan)
- * 4. `Panduan & 114 Surat` (Petunjuk Guru + Rentang Nilai + Daftar Lengkap 114 Surat)
+ * Unduh Program Excel Penilaian Tahsin & Tahfiz Terintegrasi Rapot (.xlsx)
+ * Berisi 5 Sheet Saling Terhubung Rumus Otomatis:
+ * 0. `0_Program_Rekap_Rapot` (Dashboard Kelas & Rekap Nilai Rapot Otomatis via rumus lintas-sheet)
+ * 1. `1_Tahsin_Iqro_AlQuran` (Iqro 1-6 dg rumus Jumlah/Rerata/Keterangan Jilid + Al-Qur'an 3 Pilar)
+ * 2. `2_Tahfiz_Hafalan_Surat` (69 Surat Juz 30-26 dg rumus Total Setoran, Mutqin >=75, % Target, Rata-rata)
+ * 3. `3_Ujian_Akhir_Adab_Rapot` (Bagian B Ujian Akhir + Kehadiran + Adab & Catatan)
+ * 4. `4_Panduan_&_114_Surat` (Petunjuk Guru + Rentang Nilai + Daftar Lengkap 114 Surat)
  */
 export function downloadRapotIntegratedExcelTemplate(params: {
   students: Student[];
@@ -142,6 +165,9 @@ export function downloadRapotIntegratedExcelTemplate(params: {
   settings?: SchoolSettings;
   teacherName?: string;
   mode?: ExcelTemplateMode;
+  attendanceData?: Record<string, 'H' | 'S' | 'I' | 'A'>;
+  attendanceNotes?: Record<string, string>;
+  customFileName?: string;
 }): void {
   const {
     students,
@@ -150,18 +176,26 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     settings,
     teacherName,
     mode = 'prefilled',
+    attendanceData = {},
+    attendanceNotes = {},
+    customFileName,
   } = params;
 
   const isBlank = mode === 'blank';
   const wb = XLSX.utils.book_new();
   const classLabel = selectedClass === 'all' ? 'Semua Kelas' : `Kelas ${selectedClass}`;
+  const schoolName = settings?.schoolName || 'SMP ISLAM AL AZHAR 9 BEKASI';
+  const academicYear = settings?.academicYear || '2025/2026';
+  const semester = settings?.semester || 'I (Satu)';
+  const guruName = teacherName || settings?.coordinatorName || 'Guru Pengampu';
   const iqroGroups = ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jilid <= 6);
+  const studentCount = students.length;
 
   // =========================================================================
-  // SHEET 1: 1_Tahsin_Iqro_AlQuran
+  // SHEET 1 STRUCTURE PRE-CALC: 1_Tahsin_Iqro_AlQuran
   // =========================================================================
   const s1GroupRow: string[] = [
-    'IDENTITAS SANTRI (JANGAN UBAH NIS / NISN)', '', '', '', '',
+    'IDENTITAS SANTRI (JANGAN UBAH NIS / NISN)', '', '', '', '', '',
     'POSISI IQRO SAAT INI', '', '',
   ];
   const s1Headers: string[] = [
@@ -170,27 +204,38 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     'NISN',
     'Nama Peserta Didik',
     'Kelas',
+    'Kelompok',
     'Jilid Saat Ini (1-6)',
     'Halaman Terakhir',
     'Status Jilid Saat Ini',
   ];
 
-  // Track column indices for formulas
   const jilidHeaderMeta: Array<{
     jilid: number;
+    passKeterangan: string;
     aspectColIndices: number[];
+    jumlahColIdx: number;
+    rerataColIdx: number;
     ketColIdx: number;
     noteColIdx: number;
   }> = [];
 
   iqroGroups.forEach((group) => {
-    const startCol = s1Headers.length;
     const aspectColIndices: number[] = [];
     group.aspects.forEach((asp) => {
       s1GroupRow.push(`TAHSIN IQRO' JILID ${group.jilid} (Nilai 0-100)`);
       s1Headers.push(`Iqro ${group.jilid} - ${asp.name}`);
       aspectColIndices.push(s1Headers.length - 1);
     });
+
+    s1GroupRow.push(`TAHSIN IQRO' JILID ${group.jilid} (Nilai 0-100)`);
+    s1Headers.push(`Iqro ${group.jilid} - Jumlah (Otomatis)`);
+    const jumlahColIdx = s1Headers.length - 1;
+
+    s1GroupRow.push(`TAHSIN IQRO' JILID ${group.jilid} (Nilai 0-100)`);
+    s1Headers.push(`Iqro ${group.jilid} - Rerata (Otomatis)`);
+    const rerataColIdx = s1Headers.length - 1;
+
     s1GroupRow.push(`TAHSIN IQRO' JILID ${group.jilid} (Nilai 0-100)`);
     s1Headers.push(`Iqro ${group.jilid} - Keterangan`);
     const ketColIdx = s1Headers.length - 1;
@@ -199,9 +244,29 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     s1Headers.push(`Iqro ${group.jilid} - Catatan Evaluasi (Opsional)`);
     const noteColIdx = s1Headers.length - 1;
 
-    jilidHeaderMeta.push({ jilid: group.jilid, aspectColIndices, ketColIdx, noteColIdx });
-    void startCol;
+    jilidHeaderMeta.push({
+      jilid: group.jilid,
+      passKeterangan: group.keterangan,
+      aspectColIndices,
+      jumlahColIdx,
+      rerataColIdx,
+      ketColIdx,
+      noteColIdx,
+    });
   });
+
+  // Overall Iqro' 1-6 summary columns
+  const iqroOverallAvgColIdx = s1Headers.length;
+  s1GroupRow.push("REKAP KESELURUHAN IQRO' 1-6");
+  s1Headers.push('Tahsin Iqro - Rerata 1-6 (Otomatis)');
+
+  const iqroOverallHurufColIdx = s1Headers.length;
+  s1GroupRow.push("REKAP KESELURUHAN IQRO' 1-6");
+  s1Headers.push('Tahsin Iqro - Huruf (Otomatis)');
+
+  const iqroOverallPredColIdx = s1Headers.length;
+  s1GroupRow.push("REKAP KESELURUHAN IQRO' 1-6");
+  s1Headers.push('Tahsin Iqro - Predikat (Otomatis)');
 
   // Al-Qur'an columns
   const alqTajwidColIdx = s1Headers.length;
@@ -235,14 +300,15 @@ export function downloadRapotIntegratedExcelTemplate(params: {
   s1Headers.push('Al-Quran - Catatan Evaluasi (Opsional)');
 
   const s1TitleRows: any[][] = [
-    [`FORMAT INPUT NILAI TAHSIN IQRO' & AL-QUR'AN (TERINTEGRASI RAPOT) - ${settings?.schoolName || 'SMP ISLAM AL AZHAR 9 BEKASI'}`],
+    [`PROGRAM EXCEL PENILAIAN TAHSIN IQRO' 1-6 & AL-QUR'AN - ${schoolName}`],
     [
-      `${classLabel} | Tahun Pelajaran: ${settings?.academicYear || '2025/2026'} | Semester: ${settings?.semester || 'I (Satu)'} | Guru: ${teacherName || settings?.coordinatorName || 'Guru Pengampu'} | Petunjuk: Isi angka 0-100, jangan ubah kolom NIS/NISN.`,
+      `${classLabel} | Tahun Pelajaran: ${academicYear} | Semester: ${semester} | Guru: ${guruName} | Petunjuk: Isi angka 0-100 pada kolom aspek; Jumlah, Rerata, Huruf, Predikat & Kenaikan Jilid terhitung otomatis.`,
     ],
     s1GroupRow,
     s1Headers,
   ];
 
+  // Build Sheet 1 data rows
   const s1DataRows: any[][] = students.map((std, idx) => {
     const rep = reports[std.id];
     const row: any[] = [
@@ -251,27 +317,49 @@ export function downloadRapotIntegratedExcelTemplate(params: {
       std.nisn,
       std.name,
       std.className,
-      isBlank ? (rep?.tahsin?.jilid || 6) : (rep?.tahsin?.jilid || 6),
+      std.kelompok || '6',
+      rep?.tahsin?.jilid || 6,
       isBlank ? '' : (rep?.tahsin?.halaman || 30),
       isBlank ? 'Lulus (Naik Jilid)' : (rep?.tahsin?.jilidStatus || 'Lulus (Naik Jilid)'),
     ];
 
+    const jilidAvgs: number[] = [];
+
     iqroGroups.forEach((group) => {
       const jHist = rep?.tahsin?.jilidHistory?.[group.jilid as IqroJilid];
+      const aspVals: number[] = [];
       group.aspects.forEach((asp) => {
         if (isBlank) {
           row.push('');
         } else {
           const val = getAspectValueFromReport(rep, group.jilid, asp.id, asp.name);
-          row.push(val !== '' ? val : asp.defaultScore);
+          const numVal = val !== '' ? val : asp.defaultScore;
+          row.push(numVal);
+          aspVals.push(numVal);
         }
       });
+
+      const jSum = aspVals.length > 0 ? aspVals.reduce((a, b) => a + b, 0) : '';
+      const jAvg = aspVals.length > 0 ? Number((Number(jSum) / aspVals.length).toFixed(1)) : '';
+      if (typeof jAvg === 'number') jilidAvgs.push(jAvg);
+
+      row.push(isBlank ? '' : jSum);
+      row.push(isBlank ? '' : jAvg);
+
       const ketVal =
         jHist?.keterangan ||
         (jHist?.status === 'Perlu Pengulangan' ? `TETAP DI JILID ${group.jilid}` : group.keterangan);
-      row.push(isBlank ? group.keterangan : ketVal);
+      row.push(isBlank ? '' : ketVal);
       row.push(isBlank ? '' : (jHist?.notes || ''));
     });
+
+    const overallIqroAvg =
+      !isBlank && jilidAvgs.length > 0
+        ? Number((jilidAvgs.reduce((a, b) => a + b, 0) / jilidAvgs.length).toFixed(1))
+        : '';
+    row.push(overallIqroAvg);
+    row.push(typeof overallIqroAvg === 'number' ? getLetterScore(overallIqroAvg) : '');
+    row.push(typeof overallIqroAvg === 'number' ? getPredicate(overallIqroAvg) : '');
 
     // Al-Qur'an
     const alq = rep?.tahsin?.alQuranExam;
@@ -298,57 +386,168 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     return row;
   });
 
-  const ws1 = XLSX.utils.aoa_to_sheet([...s1TitleRows, ...s1DataRows]);
+  // Sheet 1 footer summary rows (RATA-RATA KELAS, NILAI TERTINGGI, NILAI TERENDAH)
+  const s1EmptyFooterRow = (label: string) => {
+    const r = Array(s1Headers.length).fill('');
+    r[3] = label;
+    return r;
+  };
+  const s1FooterRows =
+    studentCount > 0
+      ? [
+          s1EmptyFooterRow('RATA-RATA KELAS'),
+          s1EmptyFooterRow('NILAI TERTINGGI'),
+          s1EmptyFooterRow('NILAI TERENDAH'),
+        ]
+      : [];
 
-  // Inject live Excel formulas into Sheet 1 Al-Qur'an Rerata, Huruf & Predikat columns
+  const ws1 = XLSX.utils.aoa_to_sheet([...s1TitleRows, ...s1DataRows, ...s1FooterRows]);
+
   const s1DataStartRow = 4; // 0-indexed row 4 = Excel row 5
+  const s1FirstExcelRow = 5;
+  const s1LastExcelRow = s1FirstExcelRow + Math.max(0, studentCount - 1);
+
   const colT = XLSX.utils.encode_col(alqTajwidColIdx);
   const colK = XLSX.utils.encode_col(alqKelancaranColIdx);
   const colAvg = XLSX.utils.encode_col(alqAvgColIdx);
+  const colIqroOverallAvg = XLSX.utils.encode_col(iqroOverallAvgColIdx);
 
-  students.forEach((_, idx) => {
+  students.forEach((std, idx) => {
     const r = s1DataStartRow + idx;
     const excelRow = r + 1;
-    const avgCellVal = s1DataRows[idx][alqAvgColIdx];
-    const hurufCellVal = s1DataRows[idx][alqHurufColIdx];
-    const predCellVal = s1DataRows[idx][alqPredColIdx];
+    const rep = reports[std.id];
+    const rerataCellRefs: string[] = [];
 
+    // Formulas for every Iqro jilid 1..6
+    jilidHeaderMeta.forEach((jm) => {
+      const firstAspCol = XLSX.utils.encode_col(jm.aspectColIndices[0]);
+      const lastAspCol = XLSX.utils.encode_col(jm.aspectColIndices[jm.aspectColIndices.length - 1]);
+      const jumlahColLetter = XLSX.utils.encode_col(jm.jumlahColIdx);
+      const rerataColLetter = XLSX.utils.encode_col(jm.rerataColIdx);
+      rerataCellRefs.push(`${rerataColLetter}${excelRow}`);
+
+      setFormulaCell(
+        ws1,
+        r,
+        jm.jumlahColIdx,
+        `IF(COUNT(${firstAspCol}${excelRow}:${lastAspCol}${excelRow})=0,"",SUM(${firstAspCol}${excelRow}:${lastAspCol}${excelRow}))`,
+        s1DataRows[idx][jm.jumlahColIdx]
+      );
+      setFormulaCell(
+        ws1,
+        r,
+        jm.rerataColIdx,
+        `IF(COUNT(${firstAspCol}${excelRow}:${lastAspCol}${excelRow})=0,"",ROUND(AVERAGE(${firstAspCol}${excelRow}:${lastAspCol}${excelRow}),1))`,
+        s1DataRows[idx][jm.rerataColIdx]
+      );
+
+      // Keterangan Jilid formula when blank OR when teacher hasn't customized override
+      const hasCustomKet = !isBlank && Boolean(rep?.tahsin?.jilidHistory?.[jm.jilid as IqroJilid]?.keterangan);
+      if (!hasCustomKet) {
+        const safePassKet = jm.passKeterangan.replace(/"/g, '""');
+        setFormulaCell(
+          ws1,
+          r,
+          jm.ketColIdx,
+          `IF(${rerataColLetter}${excelRow}="","",IF(${rerataColLetter}${excelRow}>=80,"${safePassKet}","TETAP DI JILID ${jm.jilid}"))`,
+          s1DataRows[idx][jm.ketColIdx]
+        );
+      }
+      void jumlahColLetter;
+    });
+
+    // Overall Iqro' 1-6 Rerata, Huruf, Predikat
+    const nonContigRefs = rerataCellRefs.join(',');
+    setFormulaCell(
+      ws1,
+      r,
+      iqroOverallAvgColIdx,
+      `IF(COUNT(${nonContigRefs})=0,"",ROUND(AVERAGE(${nonContigRefs}),1))`,
+      s1DataRows[idx][iqroOverallAvgColIdx]
+    );
+    setFormulaCell(
+      ws1,
+      r,
+      iqroOverallHurufColIdx,
+      buildHurufFormula(`${colIqroOverallAvg}${excelRow}`),
+      s1DataRows[idx][iqroOverallHurufColIdx]
+    );
+    setFormulaCell(
+      ws1,
+      r,
+      iqroOverallPredColIdx,
+      buildPredicateFormula(`${colIqroOverallAvg}${excelRow}`),
+      s1DataRows[idx][iqroOverallPredColIdx]
+    );
+
+    // Al-Qur'an Rerata, Huruf & Predikat
     setFormulaCell(
       ws1,
       r,
       alqAvgColIdx,
       `IF(COUNT(${colT}${excelRow}:${colK}${excelRow})=0,"",ROUND(AVERAGE(${colT}${excelRow}:${colK}${excelRow}),0))`,
-      avgCellVal
+      s1DataRows[idx][alqAvgColIdx]
     );
     setFormulaCell(
       ws1,
       r,
       alqHurufColIdx,
-      `IF(${colAvg}${excelRow}="","",IF(${colAvg}${excelRow}>=91,"A",IF(${colAvg}${excelRow}>=81,"B",IF(${colAvg}${excelRow}>=71,"C",IF(${colAvg}${excelRow}>=61,"D","E")))))`,
-      hurufCellVal
+      buildHurufFormula(`${colAvg}${excelRow}`),
+      s1DataRows[idx][alqHurufColIdx]
     );
     setFormulaCell(
       ws1,
       r,
       alqPredColIdx,
-      `IF(${colAvg}${excelRow}="","",IF(${colAvg}${excelRow}>=91,"Mumtaz",IF(${colAvg}${excelRow}>=81,"Jayyid Jiddan",IF(${colAvg}${excelRow}>=71,"Jayyid",IF(${colAvg}${excelRow}>=61,"Maqbul","Rasib")))))`,
-      predCellVal
+      buildPredicateFormula(`${colAvg}${excelRow}`),
+      s1DataRows[idx][alqPredColIdx]
     );
   });
 
-  // Merges for Sheet 1 group headers
+  // Footer class stats formulas on Sheet 1
+  if (studentCount > 0) {
+    const s1StatCols: number[] = [];
+    jilidHeaderMeta.forEach((jm) => {
+      s1StatCols.push(...jm.aspectColIndices, jm.jumlahColIdx, jm.rerataColIdx);
+    });
+    s1StatCols.push(
+      iqroOverallAvgColIdx,
+      alqTajwidColIdx,
+      alqMakhrajColIdx,
+      alqKelancaranColIdx,
+      alqAvgColIdx
+    );
+
+    const footerStartRow = s1DataStartRow + studentCount;
+    s1StatCols.forEach((colIdx) => {
+      const colL = XLSX.utils.encode_col(colIdx);
+      const range = `${colL}${s1FirstExcelRow}:${colL}${s1LastExcelRow}`;
+      setFormulaCell(ws1, footerStartRow, colIdx, `IF(COUNT(${range})=0,"",ROUND(AVERAGE(${range}),1))`, '');
+      setFormulaCell(ws1, footerStartRow + 1, colIdx, `IF(COUNT(${range})=0,"",MAX(${range}))`, '');
+      setFormulaCell(ws1, footerStartRow + 2, colIdx, `IF(COUNT(${range})=0,"",MIN(${range}))`, '');
+    });
+
+    ws1['!autofilter'] = {
+      ref: `A4:${XLSX.utils.encode_col(s1Headers.length - 1)}${s1LastExcelRow}`,
+    };
+  }
+
   const s1Merges: XLSX.Range[] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: Math.min(14, s1Headers.length - 1) } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: Math.min(14, s1Headers.length - 1) } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 4 } },
-    { s: { r: 2, c: 5 }, e: { r: 2, c: 7 } },
+    { s: { r: 0, c: 0 }, e: { r: 0, c: Math.min(18, s1Headers.length - 1) } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: Math.min(18, s1Headers.length - 1) } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 5 } },
+    { s: { r: 2, c: 6 }, e: { r: 2, c: 8 } },
   ];
-  let cursorCol = 8;
-  iqroGroups.forEach((group) => {
-    const span = group.aspects.length + 2;
+  let cursorCol = 9;
+  jilidHeaderMeta.forEach((jm) => {
+    const span = jm.aspectColIndices.length + 4;
     s1Merges.push({ s: { r: 2, c: cursorCol }, e: { r: 2, c: cursorCol + span - 1 } });
     cursorCol += span;
   });
+  // Overall Iqro 1-6 group merge (3 cols)
+  s1Merges.push({ s: { r: 2, c: cursorCol }, e: { r: 2, c: cursorCol + 2 } });
+  cursorCol += 3;
+  // Al-Qur'an group merge
   s1Merges.push({ s: { r: 2, c: cursorCol }, e: { r: 2, c: s1Headers.length - 1 } });
   ws1['!merges'] = s1Merges;
 
@@ -356,18 +555,18 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     if (h === 'No') return { wch: 5 };
     if (h === 'NIS' || h === 'NISN') return { wch: 13 };
     if (h === 'Nama Peserta Didik') return { wch: 28 };
-    if (h === 'Kelas') return { wch: 8 };
+    if (h === 'Kelas' || h === 'Kelompok') return { wch: 10 };
     if (h.includes('Capaian')) return { wch: 26 };
-    if (h.includes('Catatan')) return { wch: 30 };
-    if (h.includes('Keterangan')) return { wch: 22 };
+    if (h.includes('Catatan')) return { wch: 28 };
+    if (h.includes('Keterangan')) return { wch: 23 };
     if (h.includes('Status')) return { wch: 20 };
+    if (h.includes('Jumlah') || h.includes('Huruf')) return { wch: 14 };
+    if (h.includes('Rerata') || h.includes('Predikat')) return { wch: 16 };
     return { wch: 16 };
   });
 
-  XLSX.utils.book_append_sheet(wb, ws1, '1_Tahsin_Iqro_AlQuran');
-
   // =========================================================================
-  // SHEET 2: 2_Tahfiz_Hafalan_Surat
+  // SHEET 2 STRUCTURE: 2_Tahfiz_Hafalan_Surat
   // =========================================================================
   const s2Headers: string[] = [
     'No',
@@ -376,31 +575,43 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     'Nama Peserta Didik',
     'Kelas',
     'Target Juz',
-    'Jumlah Surat Dinilai (Otomatis)',
+    'Target Surah',
+    'Jumlah Surat Disetor (Otomatis)',
+    'Surat Lulus Mutqin >=75 (Otomatis)',
+    '% Capaian Target (Otomatis)',
     'Rata-Rata Tahfiz (Otomatis)',
     'Predikat Tahfiz (Otomatis)',
     ...RAPOT_TAHFIZ_SURAHS.map((s) => `${s.surahNumber}. ${s.name} (Juz ${s.juz})`),
   ];
 
   const s2GroupRow: string[] = [
-    'IDENTITAS SANTRI', '', '', '', '', '',
-    'REKAP OTOMATIS', '', '',
+    'IDENTITAS SANTRI & TARGET', '', '', '', '', '', '',
+    'REKAP HAFALAN OTOMATIS (TIDAK PERLU ISI MANUAL)', '', '', '', '',
     ...RAPOT_TAHFIZ_SURAHS.map((s) => `JUZ ${s.juz}`),
   ];
 
-  const s2CountColIdx = 6;
-  const s2AvgColIdx = 7;
-  const s2PredColIdx = 8;
-  const s2FirstSurahColIdx = 9;
+  const s2TargetColIdx = 6;
+  const s2CountColIdx = 7;
+  const s2MutqinColIdx = 8;
+  const s2PctColIdx = 9;
+  const s2AvgColIdx = 10;
+  const s2PredColIdx = 11;
+  const s2FirstSurahColIdx = 12;
   const s2LastSurahColIdx = s2Headers.length - 1;
 
   const s2DataRows: any[][] = students.map((std, idx) => {
     const rep = reports[std.id];
+    const targetSurahCount = std.targetSurahCount || 37;
     const surahValues = RAPOT_TAHFIZ_SURAHS.map((s) =>
       isBlank ? '' : getSurahScoreFromReport(rep, s.surahNumber)
     );
     const validScores = surahValues.filter((v): v is number => typeof v === 'number' && v > 0);
-    const avg = validScores.length > 0 ? Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1)) : '';
+    const mutqinCount = validScores.filter((v) => v >= 75).length;
+    const pctVal = targetSurahCount > 0 ? Math.min(100, Math.round((mutqinCount / targetSurahCount) * 100)) : 0;
+    const avg =
+      validScores.length > 0
+        ? Number((validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1))
+        : '';
     const pred = typeof avg === 'number' ? getPredicate(avg) : '';
 
     return [
@@ -410,58 +621,115 @@ export function downloadRapotIntegratedExcelTemplate(params: {
       std.name,
       std.className,
       std.targetJuz,
-      validScores.length,
+      targetSurahCount,
+      isBlank ? 0 : validScores.length,
+      isBlank ? 0 : mutqinCount,
+      isBlank ? 0 : pctVal,
       avg,
       pred,
       ...surahValues,
     ];
   });
 
+  const s2EmptyFooterRow = (label: string) => {
+    const r = Array(s2Headers.length).fill('');
+    r[3] = label;
+    return r;
+  };
+  const s2FooterRows =
+    studentCount > 0
+      ? [
+          s2EmptyFooterRow('RATA-RATA KELAS'),
+          s2EmptyFooterRow('NILAI TERTINGGI'),
+          s2EmptyFooterRow('NILAI TERENDAH'),
+        ]
+      : [];
+
   const ws2 = XLSX.utils.aoa_to_sheet([
-    [`FORMAT INPUT NILAI TAHFIZ PER SURAT (TERINTEGRASI TABEL TAHFIZ RAPOT) - ${settings?.schoolName || 'SMP ISLAM AL AZHAR 9 BEKASI'}`],
+    [`PROGRAM EXCEL PENILAIAN TAHFIZ AL-QUR'AN PER SURAT (69 SURAT JUZ 30-26) - ${schoolName}`],
     [
-      `${classLabel} | Isi angka 0-100 pada kolom surat yang telah disetor/diujikan. Kosongkan jika belum disetor. Anda juga boleh menambah kolom surat Juz 1-25 di sebelah kanan (misal: "36. Yasin").`,
+      `${classLabel} | Tahun Pelajaran: ${academicYear} | Semester: ${semester} | Isi nilai 0-100 pada kolom surat yang telah disetor (Mutqin >= 75). Anda dapat menambah kolom surat Juz 1-25 di sebelah kanan (misal: "36. Yasin").`,
     ],
     s2GroupRow,
     s2Headers,
     ...s2DataRows,
+    ...s2FooterRows,
   ]);
 
   const s2FirstSurahColLetter = XLSX.utils.encode_col(s2FirstSurahColIdx);
   const s2LastSurahColLetter = XLSX.utils.encode_col(s2LastSurahColIdx);
+  const s2TargetColLetter = XLSX.utils.encode_col(s2TargetColIdx);
+  const s2MutqinColLetter = XLSX.utils.encode_col(s2MutqinColIdx);
+  const s2CountColLetter = XLSX.utils.encode_col(s2CountColIdx);
+  const s2PctColLetter = XLSX.utils.encode_col(s2PctColIdx);
   const s2AvgColLetter = XLSX.utils.encode_col(s2AvgColIdx);
+  const s2PredColLetter = XLSX.utils.encode_col(s2PredColIdx);
 
   students.forEach((_, idx) => {
     const r = 4 + idx;
     const excelRow = r + 1;
+    const surahRange = `${s2FirstSurahColLetter}${excelRow}:${s2LastSurahColLetter}${excelRow}`;
+
     setFormulaCell(
       ws2,
       r,
       s2CountColIdx,
-      `COUNT(${s2FirstSurahColLetter}${excelRow}:${s2LastSurahColLetter}${excelRow})`,
+      `COUNT(${surahRange})`,
       s2DataRows[idx][s2CountColIdx]
     );
     setFormulaCell(
       ws2,
       r,
+      s2MutqinColIdx,
+      `COUNTIF(${surahRange},">=75")`,
+      s2DataRows[idx][s2MutqinColIdx]
+    );
+    setFormulaCell(
+      ws2,
+      r,
+      s2PctColIdx,
+      `IF(${s2TargetColLetter}${excelRow}=0,0,MIN(100,ROUND(${s2MutqinColLetter}${excelRow}/${s2TargetColLetter}${excelRow}*100,0)))`,
+      s2DataRows[idx][s2PctColIdx]
+    );
+    setFormulaCell(
+      ws2,
+      r,
       s2AvgColIdx,
-      `IFERROR(ROUND(AVERAGE(${s2FirstSurahColLetter}${excelRow}:${s2LastSurahColLetter}${excelRow}),1),"")`,
+      `IF(COUNT(${surahRange})=0,"",ROUND(AVERAGE(${surahRange}),1))`,
       s2DataRows[idx][s2AvgColIdx]
     );
     setFormulaCell(
       ws2,
       r,
       s2PredColIdx,
-      `IF(${s2AvgColLetter}${excelRow}="","",IF(${s2AvgColLetter}${excelRow}>=91,"Mumtaz",IF(${s2AvgColLetter}${excelRow}>=81,"Jayyid Jiddan",IF(${s2AvgColLetter}${excelRow}>=71,"Jayyid",IF(${s2AvgColLetter}${excelRow}>=61,"Maqbul","Rasib")))))`,
+      buildPredicateFormula(`${s2AvgColLetter}${excelRow}`),
       s2DataRows[idx][s2PredColIdx]
     );
   });
 
+  if (studentCount > 0) {
+    const s2FirstExcelRow = 5;
+    const s2LastExcelRow = 5 + studentCount - 1;
+    const s2FooterStartRow = 4 + studentCount;
+    for (let colIdx = s2CountColIdx; colIdx <= s2LastSurahColIdx; colIdx++) {
+      if (colIdx === s2PredColIdx) continue;
+      const colL = XLSX.utils.encode_col(colIdx);
+      const range = `${colL}${s2FirstExcelRow}:${colL}${s2LastExcelRow}`;
+      setFormulaCell(ws2, s2FooterStartRow, colIdx, `IF(COUNT(${range})=0,"",ROUND(AVERAGE(${range}),1))`, '');
+      setFormulaCell(ws2, s2FooterStartRow + 1, colIdx, `IF(COUNT(${range})=0,"",MAX(${range}))`, '');
+      setFormulaCell(ws2, s2FooterStartRow + 2, colIdx, `IF(COUNT(${range})=0,"",MIN(${range}))`, '');
+    }
+
+    ws2['!autofilter'] = {
+      ref: `A4:${XLSX.utils.encode_col(s2Headers.length - 1)}${s2LastExcelRow}`,
+    };
+  }
+
   ws2['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 12 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 5 } },
-    { s: { r: 2, c: 6 }, e: { r: 2, c: 8 } },
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 15 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 15 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } },
+    { s: { r: 2, c: 7 }, e: { r: 2, c: 11 } },
   ];
   ws2['!cols'] = s2Headers.map((h) => {
     if (h === 'No') return { wch: 5 };
@@ -469,13 +737,13 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     if (h === 'Nama Peserta Didik') return { wch: 28 };
     if (h === 'Kelas') return { wch: 8 };
     if (h === 'Target Juz') return { wch: 20 };
+    if (h === 'Target Surah') return { wch: 12 };
+    if (h.includes('(Otomatis)')) return { wch: 18 };
     return { wch: 15 };
   });
 
-  XLSX.utils.book_append_sheet(wb, ws2, '2_Tahfiz_Hafalan_Surat');
-
   // =========================================================================
-  // SHEET 3: 3_Ujian_Akhir_Adab_Rapot
+  // SHEET 3 STRUCTURE: 3_Ujian_Akhir_Adab_Rapot
   // =========================================================================
   const s3Headers: string[] = [
     'No',
@@ -489,6 +757,7 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     'Nilai Ujian Tahsin Al-Quran (0-100)',
     'Predikat Ujian Tahsin (Otomatis)',
     'Catatan Evaluasi Ujian Tahsin (Opsional)',
+    'Kehadiran (Hadir/Sakit/Izin/Alpa)',
     'Adab - Kedisiplinan (A/B/C)',
     'Adab - Adab Mushaf (A/B/C)',
     'Adab - Kerajinan Murojaah (A/B/C)',
@@ -499,7 +768,7 @@ export function downloadRapotIntegratedExcelTemplate(params: {
   const s3GroupRow: string[] = [
     'IDENTITAS SANTRI', '', '', '', '',
     'BAGIAN B RAPOT: HASIL UJIAN & EVALUASI AKHIR', '', '', '', '', '',
-    'SIKAP, ADAB HALAQAH & CATATAN UMUM', '', '', '', '',
+    'PRESENSI, SIKAP ADAB HALAQAH & CATATAN UMUM', '', '', '', '', '',
   ];
 
   const s3DataRows: any[][] = students.map((std, idx) => {
@@ -513,6 +782,11 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     const tahfizVal = isBlank ? '' : (tahfizExam?.score ?? derivedTahfiz);
     const tahsinVal = isBlank ? '' : (rep?.tahsin?.alQuranExam?.averageScore ?? tahsinExam?.score ?? '');
 
+    const presCode = attendanceData[std.id] || 'H';
+    const presLabel =
+      presCode === 'H' ? 'Hadir' : presCode === 'S' ? 'Sakit' : presCode === 'I' ? 'Izin' : 'Alpa';
+    const generalNote = attendanceNotes[std.id] ?? rep?.adab?.generalNotes ?? '';
+
     return [
       idx + 1,
       std.nis,
@@ -525,36 +799,65 @@ export function downloadRapotIntegratedExcelTemplate(params: {
       tahsinVal,
       typeof tahsinVal === 'number' ? getPredicate(tahsinVal) : '',
       isBlank ? '' : (tahsinExam?.notes || ''),
+      presLabel,
       isBlank ? 'A' : (rep?.adab?.kedisiplinan || 'A'),
       isBlank ? 'A' : (rep?.adab?.adabMushaf || 'A'),
       isBlank ? 'A' : (rep?.adab?.kerajinanMurojaah || 'A'),
       isBlank ? 'A' : (rep?.adab?.semangatHalaqah || 'A'),
-      isBlank ? '' : (rep?.adab?.generalNotes || ''),
+      isBlank ? '' : generalNote,
     ];
   });
 
+  const s3EmptyFooterRow = (label: string) => {
+    const r = Array(s3Headers.length).fill('');
+    r[3] = label;
+    return r;
+  };
+  const s3FooterRows =
+    studentCount > 0
+      ? [
+          s3EmptyFooterRow('RATA-RATA KELAS'),
+          s3EmptyFooterRow('NILAI TERTINGGI'),
+          s3EmptyFooterRow('NILAI TERENDAH'),
+        ]
+      : [];
+
   const ws3 = XLSX.utils.aoa_to_sheet([
-    [`FORMAT INPUT HASIL UJIAN AKHIR & ADAB HALAQAH (BAGIAN B RAPOT) - ${settings?.schoolName || 'SMP ISLAM AL AZHAR 9 BEKASI'}`],
+    [`HASIL UJIAN AKHIR, PRESENSI & ADAB HALAQAH (BAGIAN B RAPOT) - ${schoolName}`],
     [
-      `${classLabel} | Nilai Ujian Tahsin otomatis mengambil rata-rata Al-Qur'an dari Sheet 1 jika dikosongkan. Isi catatan khusus atau biarkan kosong untuk evaluasi otomatis sistem.`,
+      `${classLabel} | Nilai Ujian Tahfiz & Tahsin otomatis terhubung dengan rata-rata Sheet 1 & Sheet 2 jika menggunakan format kosong, namun tetap bisa diisi manual.`,
     ],
     s3GroupRow,
     s3Headers,
     ...s3DataRows,
+    ...s3FooterRows,
   ]);
 
   students.forEach((_, idx) => {
     const r = 4 + idx;
     const excelRow = r + 1;
-    // Predikat Ujian Tahfiz (col 6 -> based on col 5 F)
+
+    // In blank mode, auto-link Ujian Tahfiz (col F / idx 5) to Sheet 2 Average
+    if (isBlank) {
+      setFormulaCell(
+        ws3,
+        r,
+        5,
+        `IF('2_Tahfiz_Hafalan_Surat'!${s2AvgColLetter}${excelRow}="","",ROUND('2_Tahfiz_Hafalan_Surat'!${s2AvgColLetter}${excelRow},0))`,
+        ''
+      );
+    }
+
+    // Predikat Ujian Tahfiz (col G / idx 6)
     setFormulaCell(
       ws3,
       r,
       6,
-      `IF(F${excelRow}="","",IF(F${excelRow}>=91,"Mumtaz",IF(F${excelRow}>=81,"Jayyid Jiddan",IF(F${excelRow}>=71,"Jayyid",IF(F${excelRow}>=61,"Maqbul","Rasib")))))`,
+      buildPredicateFormula(`F${excelRow}`),
       s3DataRows[idx][6]
     );
-    // Nilai Ujian Tahsin (col 8 I): default link to Sheet 1 Al-Qur'an Avg if blank template, or prefilled value
+
+    // In blank mode, auto-link Ujian Tahsin (col I / idx 8) to Sheet 1 Al-Qur'an Avg
     if (isBlank) {
       setFormulaCell(
         ws3,
@@ -564,22 +867,40 @@ export function downloadRapotIntegratedExcelTemplate(params: {
         ''
       );
     }
-    // Predikat Ujian Tahsin (col 9 -> based on col 8 I)
+
+    // Predikat Ujian Tahsin (col J / idx 9)
     setFormulaCell(
       ws3,
       r,
       9,
-      `IF(I${excelRow}="","",IF(I${excelRow}>=91,"Mumtaz",IF(I${excelRow}>=81,"Jayyid Jiddan",IF(I${excelRow}>=71,"Jayyid",IF(I${excelRow}>=61,"Maqbul","Rasib")))))`,
+      buildPredicateFormula(`I${excelRow}`),
       s3DataRows[idx][9]
     );
   });
 
+  if (studentCount > 0) {
+    const s3FirstExcelRow = 5;
+    const s3LastExcelRow = 5 + studentCount - 1;
+    const s3FooterStartRow = 4 + studentCount;
+    [5, 8].forEach((colIdx) => {
+      const colL = XLSX.utils.encode_col(colIdx);
+      const range = `${colL}${s3FirstExcelRow}:${colL}${s3LastExcelRow}`;
+      setFormulaCell(ws3, s3FooterStartRow, colIdx, `IF(COUNT(${range})=0,"",ROUND(AVERAGE(${range}),1))`, '');
+      setFormulaCell(ws3, s3FooterStartRow + 1, colIdx, `IF(COUNT(${range})=0,"",MAX(${range}))`, '');
+      setFormulaCell(ws3, s3FooterStartRow + 2, colIdx, `IF(COUNT(${range})=0,"",MIN(${range}))`, '');
+    });
+
+    ws3['!autofilter'] = {
+      ref: `A4:${XLSX.utils.encode_col(s3Headers.length - 1)}${s3LastExcelRow}`,
+    };
+  }
+
   ws3['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 12 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } },
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 15 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 15 } },
     { s: { r: 2, c: 0 }, e: { r: 2, c: 4 } },
     { s: { r: 2, c: 5 }, e: { r: 2, c: 10 } },
-    { s: { r: 2, c: 11 }, e: { r: 2, c: 15 } },
+    { s: { r: 2, c: 11 }, e: { r: 2, c: 16 } },
   ];
   ws3['!cols'] = [
     { wch: 5 },  // No
@@ -589,44 +910,242 @@ export function downloadRapotIntegratedExcelTemplate(params: {
     { wch: 8 },  // Kelas
     { wch: 22 }, // Nilai Ujian Tahfiz
     { wch: 20 }, // Predikat Tahfiz
-    { wch: 36 }, // Catatan Tahfiz
+    { wch: 34 }, // Catatan Tahfiz
     { wch: 22 }, // Nilai Ujian Tahsin
     { wch: 20 }, // Predikat Tahsin
-    { wch: 36 }, // Catatan Tahsin
+    { wch: 34 }, // Catatan Tahsin
+    { wch: 16 }, // Kehadiran
     { wch: 18 }, // Kedisiplinan
     { wch: 18 }, // Adab Mushaf
     { wch: 20 }, // Murojaah
     { wch: 20 }, // Semangat
-    { wch: 38 }, // Catatan Umum
+    { wch: 36 }, // Catatan Umum
   ];
 
-  XLSX.utils.book_append_sheet(wb, ws3, '3_Ujian_Akhir_Adab_Rapot');
+  // =========================================================================
+  // SHEET 0 STRUCTURE: 0_Program_Rekap_Rapot (Dashboard Otomatis Lintas-Sheet)
+  // =========================================================================
+  const s0Headers: string[] = [
+    'No',
+    'NIS',
+    'NISN',
+    'Nama Peserta Didik',
+    'Kelas',
+    'Jilid Aktif',
+    'Status Jilid',
+    'Rerata Iqro 1-6 (Otomatis)',
+    'Predikat Iqro (Otomatis)',
+    "Nilai Al-Qur'an (Otomatis)",
+    "Predikat Al-Qur'an (Otomatis)",
+    'Surat Disetor (Otomatis)',
+    'Surat Mutqin >=75 (Otomatis)',
+    '% Target Tahfiz (Otomatis)',
+    'Rata-Rata Tahfiz (Otomatis)',
+    'Predikat Tahfiz (Otomatis)',
+    'Ujian Tahfiz Bag. B',
+    'Ujian Tahsin Bag. B',
+  ];
+
+  const s0GroupRow: string[] = [
+    'IDENTITAS SANTRI', '', '', '', '',
+    'RINGKASAN TAHSIN (TERHUBUNG SHEET 1)', '', '', '', '', '',
+    'RINGKASAN TAHFIZ (TERHUBUNG SHEET 2)', '', '', '', '',
+    'BAGIAN B RAPOT (SHEET 3)', '',
+  ];
+
+  const s0TopRows: any[][] = [
+    [`PROGRAM EXCEL PENILAIAN TAHSIN & TAHFIZ TERINTEGRASI RAPOT - ${schoolName}`],
+    [
+      `Rombel: ${classLabel} | Tahun Ajaran: ${academicYear} | Semester: ${semester} | Pengampu: ${guruName}`,
+    ],
+    [''],
+    [
+      'RINGKASAN STATISTIK KELAS (OTOMATIS)', '', '',
+      'Total Santri', studentCount,
+      'Rerata Iqro Kelas', '',
+      "Rerata Al-Qur'an Kelas", '',
+      'Rerata Tahfiz Kelas', '',
+      'Mumtaz Tahsin', '',
+      'Mumtaz Tahfiz', '',
+      '', '', '',
+    ],
+    [''],
+    [
+      'CATATAN: Halaman ini otomatis menghitung rekap Rapot dari Sheet 1, 2, dan 3. Untuk menginput nilai, silakan isi di tab Sheet 1 (Tahsin) & Sheet 2 (Tahfiz).',
+    ],
+    s0GroupRow,
+    s0Headers,
+  ];
+
+  const s0DataRows: any[][] = students.map((std, idx) => {
+    const s1Row = s1DataRows[idx];
+    const s2Row = s2DataRows[idx];
+    const s3Row = s3DataRows[idx];
+    return [
+      idx + 1,
+      std.nis,
+      std.nisn,
+      std.name,
+      std.className,
+      s1Row[6],
+      s1Row[8],
+      s1Row[iqroOverallAvgColIdx],
+      s1Row[iqroOverallPredColIdx],
+      s1Row[alqAvgColIdx],
+      s1Row[alqPredColIdx],
+      s2Row[s2CountColIdx],
+      s2Row[s2MutqinColIdx],
+      s2Row[s2PctColIdx],
+      s2Row[s2AvgColIdx],
+      s2Row[s2PredColIdx],
+      s3Row[5],
+      s3Row[8],
+    ];
+  });
+
+  const s0EmptyFooterRow = (label: string) => {
+    const r = Array(s0Headers.length).fill('');
+    r[3] = label;
+    return r;
+  };
+  const s0FooterRows =
+    studentCount > 0
+      ? [
+          s0EmptyFooterRow('RATA-RATA KELAS'),
+          s0EmptyFooterRow('NILAI TERTINGGI'),
+          s0EmptyFooterRow('NILAI TERENDAH'),
+        ]
+      : [];
+
+  const ws0 = XLSX.utils.aoa_to_sheet([...s0TopRows, ...s0DataRows, ...s0FooterRows]);
+  const s0DataStartRow = 8; // 0-indexed row 8 = Excel row 9
+  const s0FirstExcelRow = 9;
+  const s0LastExcelRow = s0FirstExcelRow + Math.max(0, studentCount - 1);
+
+  students.forEach((_, idx) => {
+    const r = s0DataStartRow + idx;
+    const srcRow = 5 + idx; // Student row in Sheets 1, 2, 3
+
+    setFormulaCell(ws0, r, 5, `'1_Tahsin_Iqro_AlQuran'!G${srcRow}`, s0DataRows[idx][5]);
+    setFormulaCell(ws0, r, 6, `'1_Tahsin_Iqro_AlQuran'!I${srcRow}`, s0DataRows[idx][6]);
+    setFormulaCell(ws0, r, 7, `'1_Tahsin_Iqro_AlQuran'!${colIqroOverallAvg}${srcRow}`, s0DataRows[idx][7]);
+    setFormulaCell(
+      ws0,
+      r,
+      8,
+      `'1_Tahsin_Iqro_AlQuran'!${XLSX.utils.encode_col(iqroOverallPredColIdx)}${srcRow}`,
+      s0DataRows[idx][8]
+    );
+    setFormulaCell(ws0, r, 9, `'1_Tahsin_Iqro_AlQuran'!${colAvg}${srcRow}`, s0DataRows[idx][9]);
+    setFormulaCell(
+      ws0,
+      r,
+      10,
+      `'1_Tahsin_Iqro_AlQuran'!${XLSX.utils.encode_col(alqPredColIdx)}${srcRow}`,
+      s0DataRows[idx][10]
+    );
+    setFormulaCell(ws0, r, 11, `'2_Tahfiz_Hafalan_Surat'!${s2CountColLetter}${srcRow}`, s0DataRows[idx][11]);
+    setFormulaCell(ws0, r, 12, `'2_Tahfiz_Hafalan_Surat'!${s2MutqinColLetter}${srcRow}`, s0DataRows[idx][12]);
+    setFormulaCell(ws0, r, 13, `'2_Tahfiz_Hafalan_Surat'!${s2PctColLetter}${srcRow}`, s0DataRows[idx][13]);
+    setFormulaCell(ws0, r, 14, `'2_Tahfiz_Hafalan_Surat'!${s2AvgColLetter}${srcRow}`, s0DataRows[idx][14]);
+    setFormulaCell(ws0, r, 15, `'2_Tahfiz_Hafalan_Surat'!${s2PredColLetter}${srcRow}`, s0DataRows[idx][15]);
+    setFormulaCell(ws0, r, 16, `'3_Ujian_Akhir_Adab_Rapot'!F${srcRow}`, s0DataRows[idx][16]);
+    setFormulaCell(ws0, r, 17, `'3_Ujian_Akhir_Adab_Rapot'!I${srcRow}`, s0DataRows[idx][17]);
+  });
+
+  if (studentCount > 0) {
+    // KPI row formulas (row index 3 = Excel row 4)
+    setFormulaCell(ws0, 3, 4, `COUNTA(D${s0FirstExcelRow}:D${s0LastExcelRow})`, studentCount);
+    setFormulaCell(
+      ws0,
+      3,
+      6,
+      `IF(COUNT(H${s0FirstExcelRow}:H${s0LastExcelRow})=0,"-",ROUND(AVERAGE(H${s0FirstExcelRow}:H${s0LastExcelRow}),1))`,
+      ''
+    );
+    setFormulaCell(
+      ws0,
+      3,
+      8,
+      `IF(COUNT(J${s0FirstExcelRow}:J${s0LastExcelRow})=0,"-",ROUND(AVERAGE(J${s0FirstExcelRow}:J${s0LastExcelRow}),1))`,
+      ''
+    );
+    setFormulaCell(
+      ws0,
+      3,
+      10,
+      `IF(COUNT(O${s0FirstExcelRow}:O${s0LastExcelRow})=0,"-",ROUND(AVERAGE(O${s0FirstExcelRow}:O${s0LastExcelRow}),1))`,
+      ''
+    );
+    setFormulaCell(ws0, 3, 12, `COUNTIF(K${s0FirstExcelRow}:K${s0LastExcelRow},"Mumtaz")`, '');
+    setFormulaCell(ws0, 3, 14, `COUNTIF(P${s0FirstExcelRow}:P${s0LastExcelRow},"Mumtaz")`, '');
+
+    const s0FooterStartRow = s0DataStartRow + studentCount;
+    [7, 9, 11, 12, 13, 14, 16, 17].forEach((colIdx) => {
+      const colL = XLSX.utils.encode_col(colIdx);
+      const range = `${colL}${s0FirstExcelRow}:${colL}${s0LastExcelRow}`;
+      setFormulaCell(ws0, s0FooterStartRow, colIdx, `IF(COUNT(${range})=0,"",ROUND(AVERAGE(${range}),1))`, '');
+      setFormulaCell(ws0, s0FooterStartRow + 1, colIdx, `IF(COUNT(${range})=0,"",MAX(${range}))`, '');
+      setFormulaCell(ws0, s0FooterStartRow + 2, colIdx, `IF(COUNT(${range})=0,"",MIN(${range}))`, '');
+    });
+
+    ws0['!autofilter'] = {
+      ref: `A8:${XLSX.utils.encode_col(s0Headers.length - 1)}${s0LastExcelRow}`,
+    };
+  } else {
+    setCellValue(ws0, 3, 4, 0);
+  }
+
+  ws0['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: s0Headers.length - 1 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: s0Headers.length - 1 } },
+    { s: { r: 3, c: 0 }, e: { r: 3, c: 2 } },
+    { s: { r: 5, c: 0 }, e: { r: 5, c: s0Headers.length - 1 } },
+    { s: { r: 6, c: 0 }, e: { r: 6, c: 4 } },
+    { s: { r: 6, c: 5 }, e: { r: 6, c: 10 } },
+    { s: { r: 6, c: 11 }, e: { r: 6, c: 15 } },
+    { s: { r: 6, c: 16 }, e: { r: 6, c: 17 } },
+  ];
+  ws0['!cols'] = s0Headers.map((h) => {
+    if (h === 'No') return { wch: 5 };
+    if (h === 'NIS' || h === 'NISN') return { wch: 13 };
+    if (h === 'Nama Peserta Didik') return { wch: 28 };
+    if (h === 'Kelas') return { wch: 8 };
+    if (h.includes('Status')) return { wch: 18 };
+    return { wch: 18 };
+  });
 
   // =========================================================================
-  // SHEET 4: Panduan & 114 Surat
+  // SHEET 4 STRUCTURE: 4_Panduan_&_114_Surat
   // =========================================================================
   const guideRows: any[][] = [
-    [`PANDUAN PENGISIAN FORMAT EXCEL INPUT NILAI TERINTEGRASI RAPOT - ${settings?.schoolName || 'SMP ISLAM AL AZHAR 9 BEKASI'}`],
+    [`PANDUAN PROGRAM EXCEL PENILAIAN TAHSIN & TAHFIZ TERINTEGRASI RAPOT - ${schoolName}`],
     [''],
     ['INFORMASI DOKUMEN', ''],
     ['Kelas / Rombel', classLabel],
-    ['Tahun Pelajaran', settings?.academicYear || '2025/2026'],
-    ['Semester', settings?.semester || 'I (Satu)'],
+    ['Tahun Pelajaran', academicYear],
+    ['Semester', semester],
+    ['Guru Pengampu', guruName],
     ['Koordinator Tahfiz', settings?.coordinatorName || 'Mahmud Ali Yafi, S.S, M.Pd.I.'],
     ['Kepala Sekolah', settings?.principalName || 'Andi Krisdianto, S.Pd.I'],
     ['Tanggal Rapot', settings?.reportDate || '22 Desember 2025'],
     [''],
-    ['LANGKAH PENGGUNAAN UNTUK GURU', ''],
-    ['1. Jangan ubah kolom NIS & NISN', 'Kolom NIS dan NISN digunakan sistem untuk mencocokkan nilai ke Rapot masing-masing santri secara akurat.'],
-    ['2. Isi Sheet 1 (1_Tahsin_Iqro_AlQuran)', 'Masukkan nilai aspek Iqro Jilid 1 s.d. 6 (0-100), Status/Keterangan Jilid, serta Nilai Al-Qur\'an (Tajwid, Makhorijul Huruf, Kelancaran) dan Capaian Surat & Ayat.'],
-    ['3. Isi Sheet 2 (2_Tahfiz_Hafalan_Surat)', 'Masukkan nilai hafalan per surat (0-100) untuk Juz 30, 29, 28, 27, dan 26. Sel kosong berarti surat belum disetor.'],
-    ['4. Isi Sheet 3 (3_Ujian_Akhir_Adab_Rapot)', 'Masukkan Nilai Ujian Akhir Tahfiz & Tahsin (Bagian B Rapot) serta predikat Adab (A/B/C) & Catatan Umum.'],
-    ['5. Unggah kembali ke Aplikasi', 'Buka menu Pengolahan Nilai atau Dashboard Guru -> klik "Impor Excel" -> pilih file ini -> Pratinjau -> klik "Terapkan ke Rapot".'],
+    ['STRUKTUR 5 SHEET PROGRAM EXCEL & CARA KERJA RUMUS OTOMATIS', ''],
+    ['Sheet 0 (0_Program_Rekap_Rapot)', 'Dashboard & Rekap Rapot Otomatis per santri. Seluruh angka berasal dari rumus lintas-sheet Sheet 1, 2, dan 3 + Statistik Rata-rata Kelas.'],
+    ['Sheet 1 (1_Tahsin_Iqro_AlQuran)', 'Input nilai aspek Iqro Jilid 1-6 (0-100) & Al-Qur\'an (Tajwid, Makhorijul Huruf, Kelancaran). Jumlah, Rerata Jilid, Kenaikan Jilid (>=80 Naik), Rerata Total, Huruf & Predikat terhitung OTOMATIS.'],
+    ['Sheet 2 (2_Tahfiz_Hafalan_Surat)', 'Input nilai hafalan per surat (0-100) untuk 69 Surat (Juz 30 s.d. 26). Jumlah Setoran, Surat Mutqin (>=75), % Capaian Target, Rata-rata & Predikat terhitung OTOMATIS.'],
+    ['Sheet 3 (3_Ujian_Akhir_Adab_Rapot)', 'Bagian B Rapot (Nilai Ujian Akhir Tahfiz & Tahsin), Presensi Halaqah, Adab (A/B/C) & Catatan Guru. Pada Format Kosong, nilai ujian otomatis tersambung ke Sheet 1 & Sheet 2.'],
+    ['Sheet 4 (4_Panduan_&_114_Surat)', 'Referensi rentang nilai Al-Azhar & daftar lengkap 114 Surat Al-Qur\'an untuk penulisan Capaian Surat & Ayat.'],
+    [''],
+    ['LANGKAH UPLOAD KEMBALI KE APLIKASI RAPOT', ''],
+    ['1. Jangan ubah kolom NIS & NISN', 'Kolom NIS dan NISN menjadi kunci pencocokan data santri agar langsung masuk ke Rapot masing-masing.'],
+    ['2. Simpan file (.xlsx)', 'Setelah selesai mengisi nilai di Excel/Google Sheets/Numbers, simpan perubahan file .xlsx Anda.'],
+    ['3. Impor ke Aplikasi', 'Buka menu Dashboard Guru atau Pengolahan Nilai -> klik "Impor Excel" -> unggah file .xlsx ini -> klik "Terapkan Nilai ke Rapot".'],
     [''],
     ['STANDAR RENTANG NILAI AL-AZHAR', 'Rentang Angka', 'Predikat', 'Keterangan'],
     ...RENTANG_NILAI_STANDARDS.map((r) => [r.letter, r.range, r.pred, r.desc]),
     [''],
-    ['DAFTAR LENGKAP 114 SURAT AL-QUR\'AN (REFERENSI COPY-PASTE CAPAIAN SURAT & AYAT)'],
+    ["DAFTAR LENGKAP 114 SURAT AL-QUR'AN (REFERENSI COPY-PASTE CAPAIAN SURAT & AYAT)"],
     ['No Surat', 'Nama Surat', 'Teks Arab', 'Jumlah Ayat', 'Juz', 'Contoh Format Capaian Surat & Ayat'],
     ...QURAN_SURAHS.map((s) => [
       s.number,
@@ -641,19 +1160,29 @@ export function downloadRapotIntegratedExcelTemplate(params: {
   const ws4 = XLSX.utils.aoa_to_sheet(guideRows);
   ws4['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
   ws4['!cols'] = [
-    { wch: 34 },
-    { wch: 28 },
+    { wch: 36 },
+    { wch: 62 },
     { wch: 18 },
     { wch: 16 },
     { wch: 12 },
     { wch: 32 },
   ];
-  XLSX.utils.book_append_sheet(wb, ws4, 'Panduan & 114 Surat');
 
-  const suffix = isBlank ? 'Format_Kosong' : 'Terisi_Data';
-  const fileName = `Format_Input_Nilai_Rapot_Kelas_${selectedClass || 'Semua'}_${suffix}_SMPIA9.xlsx`;
+  // Append sheets in clean workflow order: 0 Dashboard -> 1 Tahsin -> 2 Tahfiz -> 3 Ujian/Adab -> 4 Panduan
+  XLSX.utils.book_append_sheet(wb, ws0, '0_Program_Rekap_Rapot');
+  XLSX.utils.book_append_sheet(wb, ws1, '1_Tahsin_Iqro_AlQuran');
+  XLSX.utils.book_append_sheet(wb, ws2, '2_Tahfiz_Hafalan_Surat');
+  XLSX.utils.book_append_sheet(wb, ws3, '3_Ujian_Akhir_Adab_Rapot');
+  XLSX.utils.book_append_sheet(wb, ws4, '4_Panduan_&_114_Surat');
+
+  const suffix = isBlank ? 'Kosong_Siap_Isi' : 'Terisi_Data';
+  const fileName =
+    customFileName ||
+    `Program_Excel_Tahsin_Tahfiz_Kelas_${selectedClass || 'Semua'}_${suffix}_SMPIA9.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
+
+export const downloadTahsinTahfizExcelProgram = downloadRapotIntegratedExcelTemplate;
 
 /**
  * Alias kompatibilitas untuk memanggil generator template terintegrasi rapot
@@ -677,7 +1206,8 @@ export function downloadGradeExcelTemplate(
 }
 
 /**
- * Ekspor Lembar Pengolahan Nilai ke File Microsoft Excel (.xlsx) Resmi SMPIA 9
+ * Ekspor Lembar Pengolahan Nilai ke File Program Microsoft Excel (.xlsx) Resmi SMPIA 9
+ * Menggunakan struktur 5 sheet berumus otomatis agar bisa langsung dibuka, dihitung otomatis, & diimpor kembali.
  */
 export function exportPengolahanNilaiToExcel(params: {
   students: Student[];
@@ -704,184 +1234,157 @@ export function exportPengolahanNilaiToExcel(params: {
     attendanceNotes = {},
   } = params;
 
-  const workbook = XLSX.utils.book_new();
+  const todayIso = new Date().toISOString().split('T')[0];
+  const mergedReports: Record<string, StudentReportData> = {};
 
-  // ==========================================
-  // SHEET 1: NILAI IQRA' & AL-QUR'AN
-  // ==========================================
-  const sheet1Rows: any[] = [];
-  students.forEach((std, idx) => {
+  students.forEach((std) => {
+    const baseReport = reports[std.id];
+    if (!baseReport) return;
+
     const sIqra = iqraMatrixData[std.id] || {};
     const sStatus = iqraStatusData[std.id] || {};
-    const sAlq = alQuranMatrixData[std.id] || {
-      tajwid: '94',
-      makhraj: '93',
-      kelancaran: '95',
-      capaianSuratAyat: getAlQuranCapaianSuratAyat(std, reports[std.id]?.tahsin, reports[std.id]?.tahfizRecords),
-    };
-
-    const row: Record<string, any> = {
-      'No': idx + 1,
-      'NIS': std.nis,
-      'NISN': std.nisn,
-      'Nama Santri': std.name,
-      'L/P': std.gender,
-      'Kelas': std.className,
-      'Kelompok': std.kelompok || '6',
-    };
-
-    let totalScore = 0;
-    let totalCount = 0;
-
-    IQRA_SECTIONS.forEach((sec) => {
-      let secSum = 0;
-      let secCount = 0;
-      sec.aspects.forEach((asp) => {
-        const val = sIqra[asp.id] || '-';
-        row[`${sec.label}: ${asp.name}`] = val;
-        const num = parseFloat(val);
-        if (!isNaN(num) && num > 0) {
-          secSum += num;
-          secCount += 1;
-          totalScore += num;
-          totalCount += 1;
-        }
-      });
-      row[`${sec.label} - Jumlah`] = secSum > 0 ? secSum : '-';
-      const secAvg = secCount > 0 ? (secSum / secCount).toFixed(1) : '-';
-      row[`${sec.label} - Rerata`] = secAvg;
-      row[`${sec.label} - Status`] =
-        sStatus[sec.jilid] || (secCount > 0 && secSum / secCount >= 80 ? sec.defaultPassStatus : sec.defaultFailStatus);
-    });
-
-    const tVal = parseFloat(sAlq.tajwid) || 94;
-    const mVal = parseFloat(sAlq.makhraj) || 93;
-    const kVal = parseFloat(sAlq.kelancaran) || 95;
-    const alqAvg = Math.round((tVal + mVal + kVal) / 3);
-    const alqPred = getPredicate(alqAvg);
-
-    row["Al-Qur'an - Tajwid"] = sAlq.tajwid;
-    row["Al-Qur'an - Makhorijul Huruf"] = sAlq.makhraj;
-    row["Al-Qur'an - Kelancaran"] = sAlq.kelancaran;
-    row["Al-Qur'an - Rerata"] = alqAvg;
-    row["Al-Qur'an - Predikat"] = alqPred;
-    row["Al-Qur'an - Capaian Surat & Ayat"] = sAlq.capaianSuratAyat;
-    row['Rata-Rata Total'] = totalCount > 0 ? (totalScore / totalCount).toFixed(2) : alqAvg;
-
-    sheet1Rows.push(row);
-  });
-
-  const ws1 = XLSX.utils.json_to_sheet(sheet1Rows);
-  const dynamicColCount = Math.max(40, Object.keys(sheet1Rows[0] || {}).length - 9);
-  ws1['!cols'] = [
-    { wch: 6 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 28 },
-    { wch: 6 },
-    { wch: 8 },
-    { wch: 10 },
-    ...Array(dynamicColCount).fill({ wch: 16 }),
-    { wch: 28 },
-    { wch: 14 },
-  ];
-  XLSX.utils.book_append_sheet(workbook, ws1, 'Nilai Iqro & Al-Quran');
-
-  // ==========================================
-  // SHEET 2: REKAP TAHFIZ (HAFALAN AL-QUR'AN)
-  // ==========================================
-  const sheet2Rows: any[] = [];
-  students.forEach((std, idx) => {
     const sTahfiz = tahfizMatrixData[std.id] || {};
-    const rep = reports[std.id];
-    const row: Record<string, any> = {
-      'No': idx + 1,
-      'NIS': std.nis,
-      'NISN': std.nisn,
-      'Nama Santri': std.name,
-      'Kelas': std.className,
-      'Target Juz': std.targetJuz,
-      'Total Surat Lulus': rep?.summaryHafalan?.totalSurahLulus || 0,
-      'Total Ayat Hafal': rep?.summaryHafalan?.totalAyatHafal || 0,
+    const sAlq = alQuranMatrixData[std.id];
+
+    // Overlay live iqra aspects & jilid history
+    const updatedAspects: IqroMaterialAspect[] = [];
+    const updatedJilidHistory: Record<IqroJilid, IqroJilidRecord> = {
+      ...(baseReport.tahsin?.jilidHistory || ({} as Record<IqroJilid, IqroJilidRecord>)),
     };
 
-    TAHFIZ_SPREADSHEET_SURAHS.forEach((surah) => {
-      row[`${surah.surahNumber}. ${surah.name} (Juz ${surah.juz})`] = sTahfiz[surah.surahNumber] || '-';
+    ALAZHAR_TAHSIN_CURRICULUM.filter((g) => g.jilid <= 6).forEach((group) => {
+      const j = group.jilid as IqroJilid;
+      const prevHist = updatedJilidHistory[j];
+      const scores: number[] = [];
+
+      group.aspects.forEach((asp) => {
+        const raw = sIqra[asp.id];
+        let scoreNum: number | undefined;
+        if (raw !== undefined && raw !== '' && raw !== '-') {
+          const parsed = parseInt(raw, 10);
+          if (!isNaN(parsed)) scoreNum = Math.min(100, Math.max(0, parsed));
+        }
+        if (scoreNum === undefined) {
+          const existing = findTahsinAspect(baseReport.tahsin?.aspects, asp.id, asp.name);
+          scoreNum = existing && existing.score > 0 ? existing.score : (prevHist?.score || asp.defaultScore);
+        }
+        scores.push(scoreNum);
+        updatedAspects.push({
+          key: asp.id,
+          name: asp.name,
+          score: scoreNum,
+          predicate: getPredicate(scoreNum),
+          criteria: scoreNum >= 91 ? 'Sangat Baik' : scoreNum >= 81 ? 'Baik' : 'Cukup',
+        });
+      });
+
+      const jAvg = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+      const matrixStatusStr = sStatus[j];
+      let resolvedStatus: IqroStatus = prevHist?.status || 'Lulus (Naik Jilid)';
+      let resolvedKet = prevHist?.keterangan;
+      if (matrixStatusStr) {
+        resolvedKet = matrixStatusStr;
+        const lower = matrixStatusStr.toLowerCase();
+        if (lower.includes('tetap') || lower.includes('ulang')) resolvedStatus = 'Perlu Pengulangan';
+        else if (lower.includes('naik') || lower.includes('lulus')) resolvedStatus = 'Lulus (Naik Jilid)';
+      }
+
+      updatedJilidHistory[j] = {
+        ...(prevHist || {}),
+        jilid: j,
+        status: resolvedStatus,
+        score: jAvg,
+        predicate: getPredicate(jAvg),
+        completedHalaman: prevHist?.completedHalaman || 32,
+        date: prevHist?.date || todayIso,
+        keterangan: resolvedKet,
+        notes: prevHist?.notes || getAutomatedTahsinJilidNote(j, jAvg, std.name),
+      };
     });
 
-    sheet2Rows.push(row);
-  });
-
-  const ws2 = XLSX.utils.json_to_sheet(sheet2Rows);
-  ws2['!cols'] = [
-    { wch: 6 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 28 },
-    { wch: 8 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 16 },
-    ...Array(70).fill({ wch: 15 }),
-  ];
-  XLSX.utils.book_append_sheet(workbook, ws2, 'Rekap Tahfiz Al-Quran');
-
-  // ==========================================
-  // SHEET 3: PRESENSI, UJIAN AKHIR & ADAB
-  // ==========================================
-  const sheet3Rows: any[] = [];
-  students.forEach((std, idx) => {
-    const rep = reports[std.id];
-    const pres = attendanceData[std.id] || 'H';
-    const note = attendanceNotes[std.id] || rep?.adab?.generalNotes || '';
-    const tahfizExam = rep?.examResults?.[0];
-    const tahsinExam = rep?.examResults?.[1];
-
-    sheet3Rows.push({
-      'No': idx + 1,
-      'NIS': std.nis,
-      'NISN': std.nisn,
-      'Nama Santri': std.name,
-      'Kelas': std.className,
-      'Kehadiran': pres === 'H' ? 'Hadir' : pres === 'S' ? 'Sakit' : pres === 'I' ? 'Izin' : 'Alpa',
-      'Taraf Tahsin': rep?.tahsin?.levelBook || `Iqro' Jilid ${rep?.tahsin?.jilid || 6}`,
-      'Nilai Ujian Tahfiz': tahfizExam?.score ?? '',
-      'Catatan Evaluasi Ujian Tahfiz': tahfizExam?.notes ?? '',
-      'Nilai Ujian Tahsin': rep?.tahsin?.alQuranExam?.averageScore ?? tahsinExam?.score ?? rep?.tahsin?.averageScore ?? 85,
-      'Predikat Tahsin': rep?.tahsin?.overallPredicate || 'Mumtaz',
-      "Capaian Al-Qur'an": rep?.tahsin?.alQuranExam?.surahUjian || getAlQuranCapaianSuratAyat(std, rep?.tahsin, rep?.tahfizRecords),
-      'Adab - Kedisiplinan': rep?.adab?.kedisiplinan || 'A',
-      'Adab - Adab Mushaf': rep?.adab?.adabMushaf || 'A',
-      'Adab - Kerajinan Murojaah': rep?.adab?.kerajinanMurojaah || 'A',
-      'Adab - Semangat Halaqah': rep?.adab?.semangatHalaqah || 'A',
-      'Catatan Perkembangan': note,
+    // Overlay live tahfiz scores
+    const updatedTahfiz = [...(baseReport.tahfizRecords || [])];
+    Object.entries(sTahfiz).forEach(([sNumStr, val]) => {
+      const sNum = parseInt(sNumStr, 10);
+      const fullSurah = QURAN_SURAHS.find((q) => q.number === sNum);
+      const idx = updatedTahfiz.findIndex((r) => r.surahNumber === sNum);
+      const trimmed = String(val || '').trim();
+      if (trimmed && trimmed !== '-') {
+        const parsed = parseInt(trimmed, 10);
+        if (isNaN(parsed)) return;
+        const numScore = Math.min(100, Math.max(0, parsed));
+        if (idx >= 0) {
+          updatedTahfiz[idx] = { ...updatedTahfiz[idx], gradeScore: numScore, predicate: getPredicate(numScore), isMutqin: numScore >= 75 };
+        } else if (fullSurah) {
+          updatedTahfiz.push({
+            id: `rec-${std.id}-${sNum}`,
+            surahNumber: sNum,
+            surahName: fullSurah.name,
+            juzNumber: fullSurah.juz,
+            ayatFrom: 1,
+            ayatTo: fullSurah.totalAyat,
+            gradeScore: numScore,
+            predicate: getPredicate(numScore),
+            isMutqin: numScore >= 75,
+            date: todayIso,
+            examinerTeacherName: settings.coordinatorName || 'Guru Pengampu',
+          });
+        }
+      } else if (idx >= 0 && trimmed === '-') {
+        updatedTahfiz.splice(idx, 1);
+      }
     });
+
+    // Overlay live Al-Qur'an values
+    const prevAlq = baseReport.tahsin?.alQuranExam;
+    const parseAlq = (raw: string | undefined, fb: number) => {
+      const p = parseInt(String(raw ?? ''), 10);
+      return isNaN(p) ? fb : Math.min(100, Math.max(0, p));
+    };
+    const tVal = parseAlq(sAlq?.tajwid, prevAlq?.tajwidScore ?? baseReport.tahsin?.ahkamutTajwid ?? 94);
+    const mVal = parseAlq(sAlq?.makhraj, prevAlq?.makhrajScore ?? baseReport.tahsin?.makharijulHuruf ?? 93);
+    const kVal = parseAlq(sAlq?.kelancaran, prevAlq?.kelancaranScore ?? baseReport.tahsin?.fashahahTartil ?? 95);
+    const alqAvg = Math.round((tVal + mVal + kVal) / 3);
+
+    mergedReports[std.id] = {
+      ...baseReport,
+      tahsin: {
+        ...baseReport.tahsin,
+        aspects: updatedAspects,
+        jilidHistory: updatedJilidHistory,
+        alQuranExam: {
+          ...(prevAlq || {}),
+          tajwidScore: tVal,
+          makhrajScore: mVal,
+          kelancaranScore: kVal,
+          averageScore: alqAvg,
+          letterGrade: getLetterScore(alqAvg),
+          predicate: getPredicate(alqAvg),
+          status: alqAvg >= 71 ? 'Lulus' : 'Perlu Pembinaan',
+          surahUjian: sAlq?.capaianSuratAyat || prevAlq?.surahUjian || getAlQuranCapaianSuratAyat(std, baseReport.tahsin, updatedTahfiz),
+          autoEvaluation: prevAlq?.autoEvaluation || '',
+          date: prevAlq?.date || todayIso,
+          examinerName: prevAlq?.examinerName || settings.coordinatorName || 'Guru Pengampu',
+        },
+        ahkamutTajwid: tVal,
+        makharijulHuruf: mVal,
+        fashahahTartil: kVal,
+      },
+      tahfizRecords: updatedTahfiz,
+    };
   });
 
-  const ws3 = XLSX.utils.json_to_sheet(sheet3Rows);
-  ws3['!cols'] = [
-    { wch: 6 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 28 },
-    { wch: 8 },
-    { wch: 12 },
-    { wch: 22 },
-    { wch: 16 },
-    { wch: 30 },
-    { wch: 16 },
-    { wch: 15 },
-    { wch: 26 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 35 },
-  ];
-  XLSX.utils.book_append_sheet(workbook, ws3, 'Presensi & Catatan');
-
-  const fileName = `Pengolahan_Nilai_Kelas_${selectedClass || 'Semua'}_SMPIA9_${new Date().toISOString().split('T')[0]}.xlsx`;
-  XLSX.writeFile(workbook, fileName);
+  downloadRapotIntegratedExcelTemplate({
+    students,
+    selectedClass,
+    reports: mergedReports,
+    settings,
+    teacherName: settings?.coordinatorName,
+    mode: 'prefilled',
+    attendanceData,
+    attendanceNotes,
+    customFileName: `Program_Excel_Pengolahan_Nilai_Kelas_${selectedClass || 'Semua'}_SMPIA9_${todayIso}.xlsx`,
+  });
 }
 
 // =========================================================================
@@ -1017,6 +1520,20 @@ function parseAdabLetter(val: any): 'A' | 'B' | 'C' | undefined {
   return undefined;
 }
 
+function isCalculatedSummaryColumn(col: string): boolean {
+  const l = col.toLowerCase();
+  return (
+    l.includes('(otomatis)') ||
+    l.includes('rerata') ||
+    l.includes('rata-rata') ||
+    l.includes('rata rata') ||
+    l.includes('predikat') ||
+    l.includes('mutqin') ||
+    l.includes('% capaian') ||
+    l.includes('jumlah surat')
+  );
+}
+
 /**
  * Parsing File Excel (.xlsx, .xls) atau CSV Nilai Multi-Sheet Terintegrasi Rapot
  */
@@ -1027,10 +1544,16 @@ export async function parseGradeExcelFile(
   const data = await file.arrayBuffer();
   const workbook = XLSX.read(data, { type: 'array' });
 
-  // Ambil semua sheet data (abaikan sheet Panduan / Referensi)
+  // Ambil semua sheet input data (abaikan sheet Panduan / Referensi / Dashboard Rekap lintas-sheet)
   const dataSheetNames = workbook.SheetNames.filter((name) => {
     const l = name.toLowerCase();
-    return !l.includes('panduan') && !l.includes('referensi') && !l.includes('petunjuk');
+    return (
+      !l.includes('panduan') &&
+      !l.includes('referensi') &&
+      !l.includes('petunjuk') &&
+      !l.includes('program_rekap') &&
+      !l.startsWith('0_')
+    );
   });
 
   const sheetsToProcess = dataSheetNames.length > 0 ? dataSheetNames : [workbook.SheetNames[0]];
@@ -1055,6 +1578,7 @@ export async function parseGradeExcelFile(
     // Precompute surah column mapping for this sheet
     const colToSurahNum = new Map<string, number>();
     sheetColumns.forEach((col) => {
+      if (isCalculatedSummaryColumn(col)) return;
       const sNum = matchSurahNumberFromHeader(col);
       if (sNum !== null) colToSurahNum.set(col, sNum);
     });
@@ -1077,6 +1601,19 @@ export async function parseGradeExcelFile(
       ).trim();
 
       if (!rawNis && !rawNisn && !rawName) return;
+
+      // Abaikan baris statistik footer kelas (RATA-RATA KELAS, NILAI TERTINGGI, NILAI TERENDAH)
+      const nameUpper = rawName.toUpperCase();
+      if (
+        !rawNis &&
+        !rawNisn &&
+        (nameUpper.includes('RATA-RATA') ||
+          nameUpper.includes('NILAI TERTINGGI') ||
+          nameUpper.includes('NILAI TERENDAH') ||
+          nameUpper === 'TOTAL')
+      ) {
+        return;
+      }
 
       // Cocokkan dengan master murid
       let matchedStudent = allStudents.find((s) => {
@@ -1146,6 +1683,7 @@ export async function parseGradeExcelFile(
       const matchedCanonicalCols = new Set<string>();
       ALL_CANONICAL_IQRO_ASPECTS.forEach((asp) => {
         const keyMatch = sheetColumns.find((col) => {
+          if (isCalculatedSummaryColumn(col)) return false;
           const colLower = col.toLowerCase();
           if (colLower === asp.expectedHeader.toLowerCase()) return true;
           const colClean = normalizeText(col);
@@ -1166,7 +1704,7 @@ export async function parseGradeExcelFile(
       IQRA_SECTIONS.forEach((sec) => {
         sec.aspects.forEach((asp) => {
           const keyMatch = sheetColumns.find((col) => {
-            if (matchedCanonicalCols.has(col)) return false;
+            if (matchedCanonicalCols.has(col) || isCalculatedSummaryColumn(col)) return false;
             const colClean = normalizeText(col);
             const idClean = normalizeText(asp.id);
             const nameClean = normalizeText(asp.shortName);
@@ -1218,6 +1756,7 @@ export async function parseGradeExcelFile(
 
       // 3. Ekstrak Nilai Al-Qur'an (Tajwid, Makhorijul Huruf, Kelancaran, Capaian, Catatan)
       sheetColumns.forEach((col) => {
+        if (isCalculatedSummaryColumn(col)) return;
         const c = col.toLowerCase();
         const val = row[col];
         if (val === undefined || val === '' || val === '-') return;
@@ -1256,6 +1795,7 @@ export async function parseGradeExcelFile(
 
       // 5. Ekstrak Bagian B Hasil Ujian Akhir & Adab
       sheetColumns.forEach((col) => {
+        if (isCalculatedSummaryColumn(col)) return;
         const c = col.toLowerCase();
         const val = row[col];
         if (val === undefined || val === '' || val === '-') return;
@@ -1347,9 +1887,7 @@ export function mergeParsedExcelRowIntoReport(params: {
       }
 
       if (scoreNum === undefined) {
-        const existingAsp = currentReport.tahsin?.aspects?.find(
-          (a) => a.key === asp.id || a.name.toLowerCase().includes(asp.name.toLowerCase().slice(0, 12))
-        );
+        const existingAsp = findTahsinAspect(currentReport.tahsin?.aspects, asp.id, asp.name);
         if (existingAsp && existingAsp.score > 0) {
           scoreNum = existingAsp.score;
         } else if (prevHist?.score && prevHist.score > 0) {

@@ -264,21 +264,21 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   teacherName: currentTeacher.name,
                   mode: 'prefilled',
                 });
-                setExcelToast(`Format Excel Nilai Rapot (.xlsx) berhasil diunduh (${filteredStudents.length} santri).`);
+                setExcelToast(`Program Excel Tahsin & Tahfiz (.xlsx) berhasil diunduh (${filteredStudents.length} santri).`);
                 setTimeout(() => setExcelToast(null), 4500);
               }}
               className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-emerald-400/40 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap justify-center"
-              title="Unduh Format Excel (.xlsx) terintegrasi rapot untuk diisi guru"
+              title="Unduh Program Excel (.xlsx) berumus otomatis untuk mengisi nilai Tahsin (Iqro 1-6 & Al-Qur'an) dan Tahfiz"
             >
               <Download className="w-4 h-4 text-emerald-300" />
-              <span>Format Excel Rapot</span>
+              <span>Program Excel (.xlsx)</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsExcelGradeImportOpen(true)}
               className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-blue-500 hover:bg-blue-400 text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer whitespace-nowrap justify-center"
-              title="Impor nilai dari Format Excel langsung ke Rapot santri"
+              title="Unduh Format Kosong / Impor Program Excel langsung ke Rapot santri"
             >
               <Upload className="w-4 h-4" />
               <span>Impor Nilai Excel</span>
